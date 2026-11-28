@@ -63,3 +63,54 @@ ENDATA
     path.write_text(text)
     parsed = FileParser().parse(str(path), filename="model.mps")
     assert parsed["objective_sense"] == "maximize"
+
+
+def test_mi_bound_means_minus_infinity_not_integer(tmp_path, monkeypatch):
+    """PuLP writes 'MI' for a variable with no lower bound (e.g. y <= 0)."""
+    monkeypatch.chdir(tmp_path)
+    prob = pulp.LpProblem("mi", pulp.LpMinimize)
+    x = pulp.LpVariable("x", lowBound=0)
+    y = pulp.LpVariable("y", lowBound=None, upBound=0)
+    prob += x + y, "obj"
+    prob += x + y >= -3, "c"
+    path = tmp_path / "mi.mps"
+    prob.writeMPS(str(path))
+    assert " MI " in path.read_text()
+
+    parsed = FileParser().parse(str(path), filename="mi.mps")
+    assert parsed["variable_bounds"]["y"] == {
+        "lb": None,
+        "ub": 0.0,
+        "type": "continuous",
+    }
+
+    generator = ModelGenerator()
+    generator.api_client = None
+    model, _ = generator.generate_from_mps(parsed)
+    solution = SolverInterface("pulp_cbc", problem_data={}).solve(model)
+    assert solution["objective_value"] == pytest.approx(-3.0)  # needs y < 0
+
+
+def test_marker_block_columns_stay_integer(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "int.mps"
+    path.write_text("""NAME          INT
+ROWS
+ N  obj
+ L  cap
+COLUMNS
+    MARKER    'MARKER'                 'INTORG'
+    x         obj           -1   cap            2
+    MARKER    'MARKER'                 'INTEND'
+    y         obj           -1   cap            2
+RHS
+    RHS       cap            3
+BOUNDS
+ UP BND       x              5
+ UP BND       y              5
+ENDATA
+""")
+    parsed = FileParser().parse(str(path), filename="int.mps")
+    assert parsed["variable_bounds"]["x"]["type"] == "integer"
+    assert parsed["variable_bounds"]["x"]["lb"] == 0.0
+    assert parsed["variable_bounds"]["y"]["type"] == "continuous"
