@@ -382,7 +382,8 @@ class FileParser:
                         i += 2
 
                     if marker_int:
-                        bounds_raw.append(("MI", "", var_name, None))
+                        # internal tag, not an MPS bound type
+                        bounds_raw.append(("INT", "", var_name, None))
 
                 elif section == "RHS":
                     # rhs_name con value [con2 value2]
@@ -452,8 +453,12 @@ class FileParser:
             elif btype == "UI":
                 vb["ub"] = val
                 vb["type"] = "integer"
-            elif btype == "MI":
+            elif btype == "INT":  # column inside a MARKER INTORG block
                 vb["type"] = "integer"
+            elif btype == "MI":  # lower bound minus infinity
+                vb["lb"] = None
+            elif btype == "PL":  # upper bound plus infinity
+                vb["ub"] = None
 
         # --- Separate objective from constraints --------------------------
         obj_coefficients: Dict[str, float] = {}

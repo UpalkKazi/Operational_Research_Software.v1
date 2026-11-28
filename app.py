@@ -403,9 +403,9 @@ with st.sidebar:
         st.rerun()
 
 # Main content area
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+tab1, tab2, tab3, tab4, tab_alg, tab5, tab6 = st.tabs([
     "💡 Solve Problem", "📊 Results", "📈 Visualization",
-    "🧮 Model Playground", "🗄️ MIPLIB Cache", "📖 Help"
+    "🧮 Model Playground", "🔢 Algebraic form", "🗄️ MIPLIB Cache", "📖 Help"
 ])
 
 with tab1:
@@ -1392,9 +1392,15 @@ with tab3:
         else:
             st.warning('Could not generate this chart. Try a different chart type.')
 
-# Tabs 5-6 and the footer are rendered before the Model Playground: its
-# guard clauses call st.stop(), which halts the whole script, and would
-# otherwise leave these tabs blank. Tab order on screen comes from st.tabs().
+# The Algebraic form tab, tabs 5-6 and the footer are rendered before the
+# Model Playground: its guard clauses call st.stop(), which halts the whole
+# script, and would otherwise leave these tabs blank. Tab order on screen
+# comes from st.tabs().
+with tab_alg:
+    from src.ui.algebraic_tab import render_algebraic_tab
+
+    render_algebraic_tab()
+
 with tab5:
     st.header("🗄️ MIPLIB Cache")
     
@@ -1499,6 +1505,13 @@ with tab6:
     - **Transportation**: Minimize costs of shipping goods from sources to destinations
     - **Assignment**: Optimally match resources to tasks
     - **Scheduling**: Sequence tasks over time to meet deadlines
+
+    ### 🔢 Algebraic Form
+
+    After a model is built (or an MPS file is loaded), the **Algebraic form** tab shows
+    it as matrices: as stated, in canonical form (Ax ≤ b) and in standard form
+    (Ax = b, x ≥ 0), with every conversion step, the rank of A, redundant rows and the
+    integer columns. Export to JSON, NumPy or LaTeX.
 
     ### 💡 Example Problems
 
