@@ -95,7 +95,7 @@ class APIClient:
     
     def _get_default_model(self) -> str:
         """Get default model for the provider."""
-        env_model = os.getenv('DEFAULT_MODEL')
+        env_model = os.getenv(f'{self.provider.value.upper()}_MODEL') or os.getenv('DEFAULT_MODEL')
         if env_model:
             return env_model
         
@@ -108,10 +108,14 @@ class APIClient:
         """Create the appropriate client instance."""
         if self.provider == APIProvider.ANTHROPIC:
             from anthropic import Anthropic
-            return Anthropic(api_key=self.api_key)
+            # an empty *_BASE_URL (as in a copied .env.example) would otherwise
+            # be used as the address
+            base_url = os.getenv('ANTHROPIC_BASE_URL') or 'https://api.anthropic.com'
+            return Anthropic(api_key=self.api_key, base_url=base_url)
         else:  # OPENAI
             from openai import OpenAI
-            return OpenAI(api_key=self.api_key)
+            base_url = os.getenv('OPENAI_BASE_URL') or 'https://api.openai.com/v1'
+            return OpenAI(api_key=self.api_key, base_url=base_url)
     
     def create_message(
         self,

@@ -112,8 +112,8 @@ def bounds_latex(mf: MatrixForm, max_items: int = 12) -> str:
             other.append(f"{latex_number(lo)} \\le {name} \\le {latex_number(hi)}")
     parts: List[str] = []
     if nonneg:
-        if len(nonneg) == mf.n:
-            parts.append("x \\ge 0")
+        if len(nonneg) > max_items and len(nonneg) == mf.n:
+            parts.append("\\text{all variables} \\ge 0")
         elif len(nonneg) > max_items:
             parts.append(f"\\text{{{len(nonneg)} more variables}} \\ge 0")
         else:
@@ -194,7 +194,7 @@ def matrix_form_latex(mf: MatrixForm) -> str:
         bnd = "0 \\le x \\le u" if any(u is not None for u in mf.ub) else "x \\ge 0"
         head = f"{sense}\\ c^\\top x{const},\\quad Ax \\le b,\\quad {bnd}"
     else:
-        head = f"{sense}\\ c^\\top x{const},\\quad Ax \\;\\square\\; b,\\quad \\ell \\le x \\le u"
+        head = f"{sense}\\ c^\\top x{const},\\quad Ax \\;\\textsf{{sense}}\\; b,\\quad \\ell \\le x \\le u"
     if mf.integer_columns:
         head += ",\\quad x_j \\in \\mathbb{Z}\\ (j \\in I)"
     if not is_small(mf):
@@ -208,7 +208,7 @@ def matrix_form_latex(mf: MatrixForm) -> str:
         senses = []
         for s in mf.row_senses:
             senses.append("\\text{range}" if s == "range" else SENSE_TEX[s])
-        parts.append(f"\\square = {_column_vector(senses, num=str)}")
+        parts.append(f"\\textsf{{sense}} = {_column_vector(senses, num=str)}")
     parts.append(f"b = {_column_vector(mf.b)}")
     if any(v is not None for v in mf.b_low):
         parts.append(

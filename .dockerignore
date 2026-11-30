@@ -12,3 +12,6 @@ data
 assets
 *.pyc
 *.log
+artifacts
+test_files
+.github

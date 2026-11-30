@@ -1,0 +1,20 @@
+services:
+  or-studio:
+    build: .
+    image: or-studio
+    ports:
+      - "8501:8501"
+    # API keys come from .env next to this file; without it the app runs
+    # with AI turned off.
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - or-studio-data:/app/data
+    # lets OPENAI_BASE_URL reach a model server on the host (e.g. Ollama) on Linux too
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+volumes:
+  or-studio-data:

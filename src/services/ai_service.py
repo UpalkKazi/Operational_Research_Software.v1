@@ -31,7 +31,7 @@ def provider_status() -> Dict[str, Any]:
     else:
         chosen = "anthropic" if keys["anthropic"] else ("openai" if keys["openai"] else "")
         configured = bool(chosen)
-    model = os.getenv("OPENAI_MODEL" if chosen == "openai" else "ANTHROPIC_MODEL", "") if chosen else ""
+    model = (os.getenv(f"{chosen.upper()}_MODEL") or os.getenv("DEFAULT_MODEL") or "") if chosen else ""
     reason = "" if configured else (
         f"AI_PROVIDER is '{provider}' but no {provider.upper()}_API_KEY is set." if provider in keys
         else "No ANTHROPIC_API_KEY or OPENAI_API_KEY is set in the environment or .env file."

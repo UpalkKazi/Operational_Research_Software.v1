@@ -16,7 +16,7 @@ from src.modeling.model_spec import ModelSpec
 BASE_URL = "https://miplib.zib.de"
 INSTANCE_URL = f"{BASE_URL}/WebData/instances/{{name}}.mps.gz"
 EASY_LIST_URL = f"{BASE_URL}/downloads/easy-v18.test"
-DATA_DIR = Path(os.environ.get("ORSTUDIO_DATA_DIR", "data"))
+DATA_DIR = Path(os.environ.get("ORSTUDIO_DATA_DIR") or "data")
 MIPLIB_DIR = DATA_DIR / "miplib"
 EASY_CACHE = DATA_DIR / "miplib_easy.txt"
 EASY_MAX_AGE = 7 * 24 * 3600
