@@ -76,7 +76,22 @@ def test_playground_renders_each_tab():
     app.query_params["view"] = "playground"
     app.run()
     assert not app.exception
-    for tab in ("Algebraic", "Live Editor", "Easy Start"):
+    for tab in ("Algebraic", "Live Editor", "Matrix Form", "Easy Start"):
         app.session_state["pref_pg_tab"] = tab
         app.run()
         assert not app.exception, tab
+
+
+def test_matrix_form_shows_the_open_model():
+    app = AppTest.from_file(str(APP), default_timeout=60).run()
+    app.text_area(key="w_draft").set_value(catalog.example("orl-lp")["text"]).run()
+    app.button(key="chat_solve").click()
+    settle(app)
+    app.session_state["pref_view"] = "playground"
+    app.session_state["pref_pg_tab"] = "Matrix Form"
+    app.run()
+    assert not app.exception
+    metrics = {m.label: m.value for m in app.metric}
+    assert metrics["Columns"] == "2"
+    assert metrics["Integer columns"] == "0"
+    assert any("x ≥ 0" in c.value for c in app.caption)

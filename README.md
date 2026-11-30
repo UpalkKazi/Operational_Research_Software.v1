@@ -6,11 +6,15 @@ OR Studio is an operations research workspace with two views:
   and returns a result card inline (status, objective, solver, time, key
   decisions, plus variables, constraints, charts, interpretation, diagnostics
   and exports).
-- **Model Playground** has three tabs. **Easy Start** offers LP, IP,
+- **Model Playground** has four tabs. **Easy Start** offers LP, IP,
   transportation, assignment, knapsack and scheduling templates. **Algebraic**
   shows source and expanded math side by side. **Live Editor** gives MathLive
   equations with a symbols keypad, a variables table, a baseline comparison,
-  and RHS sensitivity sweeps.
+  and RHS sensitivity sweeps. **Matrix Form** shows the open model as stated,
+  in canonical form (`Ax ≤ b`) and in standard form (`Ax = b, x ≥ 0`), with a
+  step log of every conversion, rank and redundancy reports, a solve-and-compare
+  check, and JSON, NumPy and LaTeX exports. Numbers stay exact fractions; see
+  [docs/ALGEBRAIC_FORM.md](docs/ALGEBRAIC_FORM.md).
 
 **Load Problem**, reachable from both views, brings in the bundled examples,
 uploads (`.xlsx .xls .csv .docx .doc .txt .pdf .mps .mps.gz`), and MIPLIB
@@ -142,3 +146,7 @@ Harun Pirim's October 2026 dependency and correctness review identified the
 PuLP/highspy load-order crash on Linux, the Apple Silicon CBC failure, the
 dropped bounds and objective constant in the CVXPY conversion, and PuLP's
 `*SENSE:Maximize` MPS comment. Those fixes are carried in this version.
+
+The algebraic form (`src/algebraic/`, the Matrix Form tab and the legacy
+Algebraic form tab, phase 1 of his algebraic-representation plan) is Harun
+Pirim's work, merged from his PR branch with its tests and documentation.

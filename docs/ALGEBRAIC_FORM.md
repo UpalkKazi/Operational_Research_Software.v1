@@ -33,7 +33,14 @@ All of it is in `src/algebraic/`:
 - `check.py`: solves a form with SciPy's HiGHS and checks that a converted form reaches the
   same optimum and that its solution maps back to a feasible original point.
 
-The tab itself is `src/ui/algebraic_tab.py`.
+The tab itself is `src/ui/algebraic_tab.py`. Its `render_algebraic_form(source, token)`
+core is shared by both apps:
+
+- **OR Studio** (`app.py`): *Model Playground → Matrix Form* shows the open model's
+  working revision. The model is rebuilt as PuLP with `build_pulp_model(spec)` only when
+  `spec.fingerprint()` changes, so unsolved Live Editor edits show up immediately.
+- **Legacy app** (`legacy_app.py`): the *Algebraic form* tab reads the model in
+  `st.session_state["model"]`, as before.
 
 ## Rules applied
 
@@ -52,8 +59,9 @@ check can compare a regenerated `MatrixForm` with the one from `from_pulp` row b
 
 ## Limits
 
-- Models built for a CVXPY solver are not read; the tab says so.
-- PuLP has no two-sided rows, and the MPS parser ignores the `RANGES` section, so two-sided
-  rows only arise from `from_rows`. Pairs of rows with the same left side are reported.
+- In the legacy app, models built for a CVXPY solver are not read; the tab says so. OR
+  Studio always has a `ModelSpec`, so every model it opens can be shown.
+- PuLP has no two-sided rows, so they only arise from `from_rows`. An MPS `RANGES` entry
+  reaches this code as two rows with the same left side, which the reports flag as a pair.
 - Strict inequalities and nonlinear terms cannot reach this code: PuLP models are linear
   and use `≤`, `≥`, `=` only.

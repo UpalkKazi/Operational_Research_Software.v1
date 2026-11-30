@@ -9,6 +9,19 @@ from enum import Enum
 from .solver_router import get_solver_display_name
 
 
+def default_pulp_solver(msg: int = 0):
+    """CBC when it runs on this machine, otherwise HiGHS (native wheel via ``highspy``)."""
+    from .backends import availability
+
+    if availability()["pulp_cbc"]["available"]:
+        return pulp.PULP_CBC_CMD(msg=msg)
+    highs = pulp.HiGHS(msg=bool(msg))
+    if highs.available():
+        return highs
+    # Nothing better available; let the CBC error surface at solve time.
+    return pulp.PULP_CBC_CMD(msg=msg)
+
+
 class SolverStatus(Enum):
     """Solver status codes"""
     OPTIMAL = "Optimal"

@@ -727,4 +727,64 @@ You see: Error: line 2 … Nonlinear term
 ```
 
 Open http://localhost:8503
-You see: old tabs — Solve Problem, Results, Visualization, Model Playground, MIPLIB Cache, Help — plus the sidebar.
+You see: old tabs — Solve Problem, Results, Visualization, Model Playground, Algebraic form, MIPLIB Cache, Help — plus the sidebar.
+
+Press: **Algebraic form** before solving anything
+You see: **No model yet.**
+
+Solve any example in **Solve Problem**, then press **Algebraic form** again
+You see: Rows, Columns, Nonzeros, Density, Rank of A, Integer columns, and the same sub-tabs as section 20.
+
+---
+
+## 20. Matrix Form
+
+Back on http://localhost:8501. Reload. Chat.
+
+Put:
+
+```
+var x1 >= 0;
+var x2;
+var x3 >= 1, <= 5;
+maximize z: 2*x1 - x2 + 3*x3;
+subject to r1: x1 + x2 + x3 <= 10;
+subject to r2: x1 - x2 <= 2;
+subject to r3: x1 + 2*x3 = 8;
+```
+
+Press: **Solve Problem**
+You see: Optimal **14**
+
+Press: **Model Playground** → **Matrix Form**
+You see: Rows **3**, Columns **3**, Nonzeros **7**, Density **77.78%**, Rank of A **3**, Integer columns **0**
+
+Press: **Standard (Ax = b)**
+You see: min −2x₁ + x₂⁺ − x₂⁻ − 3x₃′ − 3, four equations with slacks s₁ s₂ s₃, then the matrix A with a bar before the slack columns
+
+Press: **Step log**
+You see: 1 max → min, 2 free variable (x2 = x2⁺ − x2⁻), 3 lower bound (x3 = x3′ + 1, r1 10 → 9, r3 8 → 6, constant −3), 4 upper bound → row, then the slacks
+
+Press: **As bounds** (top switch)
+You see: Standard form now has three rows; x3′ ≤ 4 is kept as a bound instead of a row
+
+Press: **As rows** to switch back
+
+Press: **Reports**
+You see: two tables, **As stated** and **Standard form**. As stated: Rows × columns **3 × 3**, Rank of A **3**, Free variables **x2**, Redundant equality rows **none**, Integer columns **none**
+
+Press: **Check** → **Run the check**
+You see: Canonical and Standard both **14**, worst violation **0**, Agree **yes**, and **All forms agree**
+
+Press: **Export**
+You see: **JSON**, **NumPy (.npz)**, **LaTeX (.tex)** buttons. Press **LaTeX (.tex)**
+You see: `AMPL_Model_algebraic.tex` downloads
+
+Press: **Live Editor**. Change r1's right side from `10` to `12`, Enter
+Press: **Matrix Form**
+You see: the step log now says r1 (12 → 11), without solving first
+
+Press: **Live Editor** → **Reset to Baseline**
+
+Open a new tab with no model (http://localhost:8501/?view=playground in a private window) → **Matrix Form**
+You see: **No model is open**, with **Easy Start** and **Algebraic** buttons

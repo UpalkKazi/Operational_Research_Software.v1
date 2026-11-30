@@ -5,9 +5,10 @@ structural reports and exports.  Pure arithmetic on the model the app has
 already built; no AI calls.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, Hashable, List, Optional, Union
 
 import pandas as pd
+import pulp
 import streamlit as st
 
 from src.algebraic import check_conversion, from_pulp, report, to_canonical, to_standard
@@ -41,12 +42,28 @@ def _variable_order(model) -> Optional[List[str]]:
     return None
 
 
-def _forms(model, upper_bounds: str) -> Dict[str, Any]:
-    """Build (once per model and setting) the forms, reports and exports."""
+ModelSource = Union[pulp.LpProblem, Callable[[], pulp.LpProblem]]
+
+
+def _forms(
+    source: ModelSource,
+    token: Hashable,
+    upper_bounds: str,
+    variable_order: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Build (once per model token and setting) the forms, reports and exports.
+
+    ``source`` may be a callable so a caller can skip building the PuLP model
+    when the cached forms for ``token`` are still current.
+    """
     cache = st.session_state.get(_CACHE_KEY)
-    if not cache or cache.get("model") is not model:
-        stated = from_pulp(model, variable_order=_variable_order(model))
+    if not cache or cache.get("token") != token:
+        model = source if isinstance(source, pulp.LpProblem) else source()
+        if variable_order and set(variable_order) != {v.name for v in model.variables()}:
+            variable_order = None
+        stated = from_pulp(model, variable_order=variable_order)
         cache = {
+            "token": token,
             "model": model,
             "stated": stated,
             "report": report(stated),
@@ -265,7 +282,16 @@ def render_algebraic_tab() -> None:
             "solver (or auto-detect) in the sidebar and solve again to see it."
         )
         return
+    # The cache keeps a reference to the model, so its id stays unique while cached.
+    render_algebraic_form(model, token=id(model), variable_order=_variable_order(model))
 
+
+def render_algebraic_form(
+    source: ModelSource,
+    token: Hashable,
+    variable_order: Optional[List[str]] = None,
+) -> None:
+    """Metrics, the three forms, step log, reports, check and exports for one model."""
     upper_bounds = st.segmented_control(
         "Upper bounds in the converted forms",
         options=list(_UB_LABELS),
@@ -280,7 +306,7 @@ def render_algebraic_tab() -> None:
     upper_bounds = upper_bounds or "rows"
 
     try:
-        data = _forms(model, upper_bounds)
+        data = _forms(source, token, upper_bounds, variable_order)
     except Exception as exc:  # keep the rest of the app usable
         st.error(f"Could not read the model's matrix form: {exc}")
         return

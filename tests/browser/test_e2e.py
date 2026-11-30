@@ -281,6 +281,32 @@ def test_algebraic_tab(open_page):
     expect(rhs_input(page)).to_have_value("400")
 
 
+def test_matrix_form_of_free_and_bounded_variables(page: Page):
+    """Example 2 from docs/ALGEBRAIC_FORM.md: a free variable and a two-sided bound."""
+    composer(page).fill(
+        "var x1 >= 0;\nvar x2;\nvar x3 >= 1, <= 5;\nmaximize z: 2*x1 - x2 + 3*x3;\n"
+        "subject to r1: x1 + x2 + x3 <= 10;\nsubject to r2: x1 - x2 <= 2;\nsubject to r3: x1 + 2*x3 = 8;"
+    )
+    composer(page).press("Tab")
+    idle(page)
+    click(page, "Solve Problem")
+    wait_result(page, "Optimal")
+    page.get_by_role("radio", name="Model Playground", exact=True).click()
+    idle(page)
+    page.get_by_role("radio", name="Matrix Form").click()
+    idle(page)
+    expect(metric(page, "Nonzeros")).to_have_text("7", timeout=60000)
+    expect(metric(page, "Density")).to_have_text("77.78%")
+    page.get_by_role("tab", name="Step log").click()
+    expect(page.get_by_text("free variable", exact=False).first).to_be_visible()
+    page.get_by_role("tab", name="Standard (Ax = b)").click()
+    idle(page, 1500)
+    shot(page, "after_matrix_form_standard")
+    page.get_by_role("tab", name="Check").click()
+    click(page, "Run the check")
+    expect(page.get_by_text("All forms agree", exact=False)).to_be_visible(timeout=60000)
+
+
 def test_symbols_keypad_and_math_edit(open_page):
     page = open_page(path="/?view=playground")
     page.locator("[class*='st-key-tplcard_']").filter(has_text="Linear program").get_by_role("button").click()

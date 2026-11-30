@@ -1,4 +1,4 @@
-"""Model Playground: header, Easy Start, Algebraic and the Live Editor tab."""
+"""Model Playground: header, Easy Start, Algebraic, the Live Editor and Matrix Form tabs."""
 
 from __future__ import annotations
 
@@ -20,8 +20,9 @@ from src.ui.studio.mathview import show_model
 from src.ui.studio.results import render_run, status_kind
 from src.ui.studio.styles import chip
 
-TABS = ["Easy Start", "Algebraic", "Live Editor"]
-TAB_ICONS = {"Easy Start": "auto_awesome_mosaic", "Algebraic": "function", "Live Editor": "edit_note"}
+TABS = ["Easy Start", "Algebraic", "Live Editor", "Matrix Form"]
+TAB_ICONS = {"Easy Start": "auto_awesome_mosaic", "Algebraic": "function", "Live Editor": "edit_note",
+             "Matrix Form": "grid_on"}
 
 
 # ---------------------------------------------------------------------------
@@ -474,6 +475,28 @@ SCROLL_JS = """
 """
 
 
+def render_matrix_form() -> None:
+    st.markdown("### Algebraic form")
+    st.caption("The open model as matrices: as stated, in canonical form (Ax ≤ b) and in standard form "
+               "(Ax = b, x ≥ 0, b ≥ 0), with every conversion step. Exact arithmetic, no AI.")
+    record = state.ws().active()
+    if record is None:
+        st.info("No model is open. Start from a template, write one in the Algebraic tab, or load a problem.",
+                icon=":material/grid_on:")
+        row = st.container(horizontal=True)
+        row.button("Easy Start", key="mf_empty_tpl", icon=":material/auto_awesome_mosaic:", on_click=state.go,
+                   args=("playground", "Easy Start"))
+        row.button("Algebraic", key="mf_empty_alg", icon=":material/function:", on_click=state.go,
+                   args=("playground", "Algebraic"))
+        return
+    from src.modeling.pulp_builder import build_pulp_model
+    from src.ui.algebraic_tab import render_algebraic_form
+
+    spec = record.working
+    render_algebraic_form(lambda: build_pulp_model(spec), token=spec.fingerprint(),
+                          variable_order=[v.name for v in spec.variables])
+
+
 def render() -> None:
     render_header()
     state.bound(st.segmented_control, "pg_tab", "pg_tab", label="Playground section", options=TABS,
@@ -483,6 +506,8 @@ def render() -> None:
         render_easy_start()
     elif tab == "Algebraic":
         render_algebraic()
+    elif tab == "Matrix Form":
+        render_matrix_form()
     else:
         live_editor.render()
     if st.session_state.get("pending_replace"):
