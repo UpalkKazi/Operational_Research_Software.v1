@@ -6,6 +6,8 @@ import os
 from typing import Optional, Dict, Any, Literal
 from enum import Enum
 
+from src.services import usage
+
 
 class APIProvider(str, Enum):
     """Supported API providers"""
@@ -122,7 +124,8 @@ class APIClient:
         messages: list,
         max_tokens: int = 4096,
         temperature: float = 0.3,
-        model: Optional[str] = None
+        model: Optional[str] = None,
+        system: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Create a chat completion message.
@@ -132,12 +135,17 @@ class APIClient:
             max_tokens: Maximum tokens in response
             temperature: Sampling temperature
             model: Override default model
+            system: Optional system prompt
             
         Returns:
             Response dictionary with 'content' field containing the text
         """
-        model = model or self.model
-        
+        response = self._create(messages, max_tokens, temperature, model or self.model, system)
+        usage.record(response['usage']['input_tokens'], response['usage']['output_tokens'])
+        return response
+
+    def _create(self, messages: list, max_tokens: int, temperature: float, model: str,
+                system: Optional[str]) -> Dict[str, Any]:
         if self.provider == APIProvider.ANTHROPIC:
             request = {
                 "model": model,
@@ -145,6 +153,8 @@ class APIClient:
                 "temperature": temperature,
                 "messages": messages,
             }
+            if system:
+                request["system"] = system
             try:
                 response = self.client.messages.create(**request)
             except TypeError as exc:
@@ -153,8 +163,18 @@ class APIClient:
                     raise
                 request.pop("temperature")
                 response = self.client.messages.create(**request)
+            # models with extended thinking return thinking blocks before the answer
+            text = "".join(
+                getattr(block, "text", "") for block in response.content
+                if getattr(block, "type", "") == "text"
+            )
+            if not text:
+                raise RuntimeError(
+                    f"The model returned no text (stop reason: {response.stop_reason}); "
+                    "extended thinking may have used the whole max_tokens budget."
+                )
             return {
-                'content': response.content[0].text,
+                'content': text,
                 'model': response.model,
                 'usage': {
                     'input_tokens': response.usage.input_tokens,
@@ -162,6 +182,8 @@ class APIClient:
                 }
             }
         else:  # OPENAI
+            if system:
+                messages = [{"role": "system", "content": system}, *messages]
             response = self.client.chat.completions.create(
                 model=model,
                 max_tokens=max_tokens,

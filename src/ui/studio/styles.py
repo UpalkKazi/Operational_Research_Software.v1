@@ -56,7 +56,28 @@ def inject(view: str) -> None:
 html, body, .stApp {{ background: var(--ors-page) !important; color: var(--ors-text); }}
 .stApp {{ font-size: 16px; }}
 header[data-testid="stHeader"] {{ display:none !important; }}
-[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="collapsedControl"] {{ display:none !important; }}
+[data-testid="stSidebarCollapsedControl"], [data-testid="collapsedControl"], [data-testid="stSidebarCollapseButton"],
+[data-testid="stExpandSidebarButton"] {{ display:none !important; }}
+section[data-testid="stSidebar"] {{ width: 300px !important; min-width: 300px !important; max-width: 300px !important; background: #EEF2F7;
+  transform: none !important; }}
+section[data-testid="stSidebar"] [data-testid="stSidebarHeader"] {{ display:none !important; }}
+section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {{ padding: 14px 12px 24px !important; }}
+section[data-testid="stSidebar"] .stButton button[kind="tertiary"], section[data-testid="stSidebar"] .stButton button[kind="primary"] {{
+  justify-content: flex-start; text-align: left; padding: 4px 8px; min-height: 0; }}
+section[data-testid="stSidebar"] .stButton button p {{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width: 210px; }}
+.ors-hist-group {{ font-size: 12px; font-weight: 600; color: var(--ors-muted); text-transform: uppercase; letter-spacing: .04em; margin: 10px 0 0 4px; }}
+.ors-hist-meta {{ font-size: 12px; color: var(--ors-muted); padding: 0 8px 2px; }}
+.ors-hist-meta .tok-zero {{ color: #0F7B4B; }}
+.ors-hist-meta .tok {{ color: #9A5B00; }}
+.stApp:has(section[data-testid="stSidebar"]) div.st-key-composer_dock {{
+  left: calc(50% + 150px) !important; width: min(880px, calc(100vw - 324px)) !important; }}
+section[data-testid="stSidebar"]:has(.st-key-hist_rail) {{ width: 64px !important; min-width: 64px !important; max-width: 64px !important; }}
+section[data-testid="stSidebar"]:has(.st-key-hist_rail) [data-testid="stSidebarUserContent"] {{ padding: 14px 8px !important; }}
+section[data-testid="stSidebar"] .st-key-hist_rail .stButton button {{ justify-content: center; padding: 8px; }}
+section[data-testid="stSidebar"] .st-key-hist_rail .stButton button:hover {{ background: #DDE4EE; }}
+.stApp:has(.st-key-hist_rail) div.st-key-composer_dock {{
+  left: calc(50% + 32px) !important; width: min(880px, calc(100vw - 88px)) !important; }}
+@media (max-width: 767px) {{ .stApp:has(.st-key-hist_rail) [data-testid="stMainBlockContainer"] {{ padding-left: 76px !important; }} }}
 .block-container, [data-testid="stMainBlockContainer"] {{ max-width: {width} !important; padding: 0 20px 96px !important; }}
 @media (max-width: 640px) {{ .block-container, [data-testid="stMainBlockContainer"] {{ padding: 0 12px 96px !important; }} }}
 /* ChatGPT-style dock: composer stays on screen; the thread scrolls under it. */

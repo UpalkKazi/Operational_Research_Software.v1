@@ -59,8 +59,13 @@ def _live_progress(run_id: str) -> None:
     job = jobs.get(run.job_id)
     elapsed = job.elapsed if job else 0.0
     stage = job.progress.get("stage", "Running") if job else "Queued"
-    limit = f" · limit {run.time_limit:g}s" if run.time_limit else ""
+    gap_tol = float(getattr(run, "options", {}).get("gap_tol") or 0.0)
+    target = f"within {gap_tol:.2%} of optimal" if gap_tol else "proven optimal"
+    limit = f" · limit {run.time_limit:g}s" if run.time_limit else f" · no time limit — runs until {target}"
+    detail = job.progress.get("detail") if job else ""
     st.markdown(f"{chip('running', 'Running')} &nbsp; {stage} · **{elapsed:.1f}s**{limit}", unsafe_allow_html=True)
+    for line in (detail or "").splitlines():
+        st.caption(line)
     if job and job.cancellable:
         if st.button("Cancel solve", key=f"cancel_{run_id}", icon=":material/stop_circle:", help="Stops SCIP and keeps the best plan found so far."):
             job.cancel()
@@ -77,7 +82,12 @@ def _open_in_playground(model_id: str, revision_id: str) -> None:
 
 
 def _resolve_without_cache(model_id: str, revision_id: str, solver: str, time_limit, origin: str) -> None:
-    state.ws().submit_run(model_id, solver, time_limit, origin=origin, revision_id=revision_id, use_cache=False)
+    state.ws().submit_run(model_id, solver, time_limit, origin=origin, revision_id=revision_id, use_cache=False,
+                          **state.solve_options())
+
+
+def _solve_exact(model_id: str, revision_id: str, solver: str, origin: str) -> None:
+    state.ws().submit_run(model_id, solver, None, origin=origin, revision_id=revision_id, use_cache=False)
 
 
 def render_run(run: Run, record: ModelRecord, where: str, open_button: bool = True, compact: bool = False) -> None:
@@ -138,36 +148,61 @@ def render_run(run: Run, record: ModelRecord, where: str, open_button: bool = Tr
         if run.cache_hit:
             actions.button("Re-solve (ignore cache)", key=f"nocache_{where}_{run.id}", icon=":material/refresh:",
                            on_click=_resolve_without_cache, args=(record.id, run.revision_id, run.requested_solver, run.time_limit, run.origin))
+        if result.get("stop_reason") in ("gap", "stalled"):
+            actions.button("Prove exact optimum", key=f"exact_{where}_{run.id}", icon=":material/all_inclusive:",
+                           on_click=_solve_exact, args=(record.id, run.revision_id, run.requested_solver, run.origin),
+                           help="Solves again with no time limit, no gap tolerance and no stall stop. Cancel solve keeps the best plan.")
+
+
+def _variable_frame(result: Dict[str, Any], spec) -> pd.DataFrame:
+    values = result.get("variables") or {}
+    vmap = spec.variable_map() if spec else {}
+    reduced = result.get("reduced_costs") or {}
+    rows = []
+    for name, value in values.items():
+        v = vmap.get(name)
+        rows.append({
+            "Variable": name, "Value": value,
+            "Domain": v.variable_type if v else "",
+            "Bounds": bounds_text(v.lower_bound, v.upper_bound) if v else "",
+            "Reduced cost": reduced.get(name),
+        })
+    return pd.DataFrame(rows)
+
+
+def _constraint_frame(result: Dict[str, Any]) -> pd.DataFrame:
+    return pd.DataFrame([{
+        "Constraint": name, "Activity": r.get("activity"), "Relation": {"<=": "≤", ">=": "≥", "=": "="}.get(r.get("sense"), r.get("sense")),
+        "RHS": r.get("rhs"), "Slack": r.get("slack"), "Dual": r.get("dual"),
+        "Status": "Binding" if r.get("binding") else "Slack",
+    } for name, r in (result.get("constraints") or {}).items()])
+
+
+def _frame(run: Run, kind: str, build) -> pd.DataFrame:
+    """A run's result never changes, so its tables are built once per session, not on every rerun."""
+    cache = st.session_state.setdefault("_result_frames", {})
+    key = (run.id, kind)
+    if key not in cache:
+        if len(cache) > 40:
+            cache.clear()
+        cache[key] = build()
+    return cache[key]
 
 
 def _details(run: Run, record: ModelRecord, spec, result: Dict[str, Any], summary: Dict[str, Any], where: str) -> None:
     values = result.get("variables") or {}
-    vmap = spec.variable_map() if spec else {}
     with st.expander(f"Variables ({len(values):,})", icon=":material/table_rows:"):
-        reduced = result.get("reduced_costs") or {}
-        rows = []
-        for name, value in values.items():
-            v = vmap.get(name)
-            rows.append({
-                "Variable": name, "Value": value,
-                "Domain": v.variable_type if v else "",
-                "Bounds": bounds_text(v.lower_bound, v.upper_bound) if v else "",
-                "Reduced cost": reduced.get(name),
-            })
-        if rows:
-            paged_table(pd.DataFrame(rows), f"vars_{where}_{run.id}", "Variable")
+        frame = _frame(run, "variables", lambda: _variable_frame(result, spec))
+        if len(frame):
+            paged_table(frame, f"vars_{where}_{run.id}", "Variable")
         else:
             st.caption("No variable values were returned.")
 
     constraints = result.get("constraints") or {}
     with st.expander(f"Constraints ({len(constraints):,})", icon=":material/rule:"):
-        rows = [{
-            "Constraint": name, "Activity": r.get("activity"), "Relation": {"<=": "≤", ">=": "≥", "=": "="}.get(r.get("sense"), r.get("sense")),
-            "RHS": r.get("rhs"), "Slack": r.get("slack"), "Dual": r.get("dual"),
-            "Status": "Binding" if r.get("binding") else "Slack",
-        } for name, r in constraints.items()]
-        if rows:
-            paged_table(pd.DataFrame(rows), f"cons_{where}_{run.id}", "Constraint")
+        frame = _frame(run, "constraints", lambda: _constraint_frame(result))
+        if len(frame):
+            paged_table(frame, f"cons_{where}_{run.id}", "Constraint")
         else:
             st.caption("No constraint activity was returned.")
 
@@ -230,14 +265,15 @@ def _details(run: Run, record: ModelRecord, spec, result: Dict[str, Any], summar
                 "time_limit": run.time_limit, "created": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(run.created))}
         slug = "".join(ch if ch.isalnum() else "_" for ch in record.name.lower())[:40] or "model"
         row = st.container(horizontal=True)
-        row.download_button("Result (JSON)", exporters.result_json(result, spec, meta), f"{slug}_{run.revision_id}_result.json",
+        # files are built only when clicked; building all five on every rerun stalls large models
+        row.download_button("Result (JSON)", lambda: exporters.result_json(result, spec, meta), f"{slug}_{run.revision_id}_result.json",
                             "application/json", key=f"dl_json_{where}_{run.id}", icon=":material/data_object:")
-        row.download_button("Variables (CSV)", exporters.variables_csv(result, spec), f"{slug}_{run.revision_id}_variables.csv",
+        row.download_button("Variables (CSV)", lambda: exporters.variables_csv(result, spec), f"{slug}_{run.revision_id}_variables.csv",
                             "text/csv", key=f"dl_vcsv_{where}_{run.id}", icon=":material/table_view:")
-        row.download_button("Constraints (CSV)", exporters.constraints_csv(result), f"{slug}_{run.revision_id}_constraints.csv",
+        row.download_button("Constraints (CSV)", lambda: exporters.constraints_csv(result), f"{slug}_{run.revision_id}_constraints.csv",
                             "text/csv", key=f"dl_ccsv_{where}_{run.id}", icon=":material/table_view:")
         if spec is not None:
-            row.download_button("Model (AMPL-style)", exporters.spec_to_ampl(spec), f"{slug}_{run.revision_id}.mod",
+            row.download_button("Model (AMPL-style)", lambda: exporters.spec_to_ampl(spec), f"{slug}_{run.revision_id}.mod",
                                 "text/plain", key=f"dl_mod_{where}_{run.id}", icon=":material/function:")
-            row.download_button("Model (LP format)", exporters.spec_to_lp(spec), f"{slug}_{run.revision_id}.lp",
+            row.download_button("Model (LP format)", lambda: exporters.spec_to_lp(spec), f"{slug}_{run.revision_id}.lp",
                                 "text/plain", key=f"dl_lp_{where}_{run.id}", icon=":material/description:")

@@ -390,7 +390,8 @@ def _solve(mid: str) -> None:
             st.session_state["le_focus"] = ("rhs", first["uid"], _focus_token())
         state.flash(f"Not solved: {first['message']}", "error")
         return
-    w.submit_run(mid, state.pref("solver"), float(state.pref("time_limit")), origin="live_editor")
+    w.submit_run(mid, state.pref("solver"), state.time_limit_for(w.model(mid).working), origin="live_editor",
+                 **state.solve_options())
 
 
 def _reset(mid: str) -> None:
@@ -421,7 +422,7 @@ def _start_sweep(mid: str) -> None:
         state.flash("Sweep values must be numbers separated by commas.", "error")
         return
     try:
-        w.start_sweep(mid, uid, values, state.pref("solver"), float(state.pref("time_limit")))
+        w.start_sweep(mid, uid, values, state.pref("solver"), state.time_limit_for(w.model(mid).working))
     except (EditError, Exception) as exc:
         state.flash(str(exc), "error")
 
@@ -673,7 +674,7 @@ def render() -> None:
     with st.container(key="le_actions", horizontal=True, vertical_alignment="center", gap="small"):
         st.button("Solve Edited Model" if record.is_edited else "Solve Model", key=_k(mid, "solve"), type="primary",
                   icon=":material/play_arrow:", disabled=pending, on_click=_solve, args=(mid,),
-                  help=f"{SOLVERS[state.pref('solver')]['full']} · {state.pref('time_limit')}s limit")
+                  help=f"{SOLVERS[state.pref('solver')]['full']} · {state.time_limit_label()}")
         st.button("Hide Math" if st.session_state.get("le_preview") else "Preview Math", key=_k(mid, "preview"),
                   icon=":material/functions:", on_click=_toggle_preview)
         st.button("Reset to Baseline", key=_k(mid, "reset"), icon=":material/restart_alt:", disabled=not record.is_edited,

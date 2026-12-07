@@ -86,3 +86,17 @@ def model_latex(spec: ModelSpec, max_rows: int = 40, max_terms: int = 14) -> str
 
 def show_model(spec: ModelSpec, max_rows: int = 40) -> None:
     st.latex(model_latex(spec, max_rows=max_rows))
+
+
+def show_indexed(info: Dict) -> None:
+    """The indexed formulation a large model was generated from, with its constraint families."""
+    if info.get("latex"):
+        st.latex(info["latex"])
+    families = info.get("families") or []
+    if families:
+        st.caption("Constraint families: " + " · ".join(
+            f"**{f['name']}** over {f['over']}: {f['rows']:,} rows" for f in families)
+            + f" · total {sum(f['rows'] for f in families):,} rows")
+    if info.get("model"):
+        with st.expander("Indexed model (AMPL-style)", icon=":material/functions:"):
+            st.code(info["model"], language=None)

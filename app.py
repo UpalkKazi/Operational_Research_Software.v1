@@ -19,9 +19,9 @@ load_dotenv(ROOT / ".env", override=True)
 
 import streamlit as st  # noqa: E402
 
-st.set_page_config(page_title="OR Studio", page_icon=":material/function:", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="OR Studio", page_icon=":material/function:", layout="wide", initial_sidebar_state="expanded")
 
-from src.ui.studio import chat, header, load_problem, playground, state, styles  # noqa: E402
+from src.ui.studio import chat, header, history_panel, load_problem, playground, state, styles  # noqa: E402
 
 
 def main() -> None:
@@ -32,6 +32,7 @@ def main() -> None:
     view = state.pref("view")
     styles.inject(view)
     header.render()
+    history_panel.render()
     state.show_flashes()
     if view == "playground":
         playground.render()
@@ -41,6 +42,7 @@ def main() -> None:
     if where:
         load_problem.dialog(where)
     state.show_flashes()
+    history_panel.autosave()
 
 
 main()  # empty composer in-flow; dock after first message

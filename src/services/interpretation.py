@@ -36,6 +36,20 @@ def offline_summary(result: Dict[str, Any], spec: Optional[ModelSpec]) -> Dict[s
 
     if kind == "optimal":
         paragraphs.append(f"The solver proved this plan optimal: the best possible {objective_name} is **{fmt(result.get('objective'))}** ({sense}).")
+    elif kind == "feasible" and result.get("stop_reason") == "gap":
+        paragraphs.append(
+            f"The solver found a plan with {objective_name} **{fmt(result.get('objective'))}** that is proven to be within "
+            f"**{float(result.get('gap_tol') or 0):.2%}** of the best possible value, your gap tolerance. "
+            "Set the gap tolerance to Exact in Settings to make it prove full optimality."
+        )
+    elif kind == "feasible" and result.get("stop_reason") == "stalled":
+        gap = result.get("gap")
+        within = f", proven within **{gap:.2%}** of the best possible value" if isinstance(gap, (int, float)) else ""
+        paragraphs.append(
+            f"The solver found a plan with {objective_name} **{fmt(result.get('objective'))}**{within}, then stopped because "
+            "the search had stopped making progress. Some integer problems need hours to close the last part of the gap; "
+            "the plan shown is the best one found."
+        )
     elif kind == "feasible":
         paragraphs.append(
             f"The solver found a **feasible** plan with {objective_name} **{fmt(result.get('objective'))}**, "

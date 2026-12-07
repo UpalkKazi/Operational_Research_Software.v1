@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Dict, Optional
 
 import streamlit as st
 
@@ -12,6 +12,9 @@ DEFAULTS = {
     "view": "chat",
     "solver": "auto",
     "time_limit": 60,
+    "time_limit_mode": "auto",
+    "gap_tol": 0.0,
+    "stall_minutes": 5,
     "fmt": "auto",
     "draft": "",
     "pg_tab": "Easy Start",
@@ -36,6 +39,25 @@ def pref(name: str) -> Any:
 
 def set_pref(name: str, value: Any) -> None:
     st.session_state[f"pref_{name}"] = value
+
+
+def auto_limit() -> bool:
+    return pref("time_limit_mode") == "auto"
+
+
+def time_limit_for(spec: Optional[Any] = None) -> Optional[float]:
+    """Seconds allowed for a solve; ``None`` in Auto mode means run until proven optimal."""
+    return None if auto_limit() else float(pref("time_limit"))
+
+
+def solve_options() -> Dict[str, Any]:
+    """Early-stopping rules for integer solves, from Settings."""
+    minutes = pref("stall_minutes")
+    return {"gap_tol": float(pref("gap_tol") or 0.0), "stall_seconds": float(minutes) * 60 if minutes else None}
+
+
+def time_limit_label() -> str:
+    return "no time limit" if auto_limit() else f"{float(pref('time_limit')):g}s limit"
 
 
 def bound(widget: Callable, pref_name: str, key: str, on_change: Optional[Callable] = None, **kwargs) -> Any:

@@ -8,7 +8,7 @@ Open PowerShell in the project folder and start the app:
 
 Open http://localhost:8501
 
-Reload the page (F5) whenever a step says **reload**. That clears the session.
+Reload the page (F5) whenever a step says **reload**. That starts a new, empty chat; earlier chats stay in the **Chats** panel on the left (section 23).
 
 ---
 
@@ -29,14 +29,16 @@ You see: address `/?view=chat`
 Press: **Settings**
 You see:
 - Default solver dropdown (Auto, CBC, OSQP, GLPK, SCIP)
-- Time limit (seconds) = `60`
+- Time limit: **Until optimal** selected, with the note "No time limit: every solve runs until the solver proves the plan optimal (gap 0)…"
 - Installed solvers table: CBC, OSQP, GLPK, SCIP all **Available**
 
-Put: Time limit `30`
+Press: **Fixed**
+You see: a Seconds box = `60`
+Put: `30`
 Close the panel. Press **Settings** again.
-You see: still `30`
+You see: still **Fixed**, `30`
 
-Put: Time limit `60`
+Press: **Until optimal**
 Close the panel.
 
 Press: **Help**
@@ -335,7 +337,7 @@ You see: **Load failed**, Retry button, active model unchanged
 ## 12. Time limit and Cancel
 
 Press: **Settings**
-Put Time limit: `5`
+Press: **Fixed**, put Seconds: `5`
 Close Settings.
 
 Press: **Load Problem** → MIPLIB → By name
@@ -360,8 +362,10 @@ Press: **Solve**
 You see: no Cancel button. Text says it stops at the time limit.
 
 Press: **Settings**
-Put Time limit: `60`
+Press: **Until optimal**
 Press Solver → **Auto**
+Press: **Solve** on markshare
+You see: **no time limit — runs until proven optimal**, a line like *best plan … · proven bound … · gap … · … nodes* that updates every second, and **Cancel solve**. markshare is built to be very hard; press **Cancel solve** — the best plan so far is kept.
 
 ---
 
@@ -788,3 +792,88 @@ Press: **Live Editor** → **Reset to Baseline**
 
 Open a new tab with no model (http://localhost:8501/?view=playground in a private window) → **Matrix Form**
 You see: **No model is open**, with **Easy Start** and **Algebraic** buttons
+
+---
+
+## 21. OR-Library data file (capc.txt)
+
+Download https://people.brunel.ac.uk/~mastjjb/jeb/orlib/files/capc.txt
+
+Press: **Load Problem** → **Upload**, choose `capc.txt`
+You see (after a few seconds):
+- **Capacity for the 100 warehouses marked 'capacity' in the file**, value **5000**
+- **Found an OR-Library data model in the file. 100,100 variables · 101,100 constraints · 400,100 non-zeros (MIP)**
+- the indexed model: min Σ fᵢyᵢ + ΣΣ cᵢⱼxᵢⱼ, then Σᵢ xᵢⱼ = 1 (assign), Σⱼ dⱼxᵢⱼ ≤ capᵢyᵢ (capacity), xᵢⱼ ≤ yᵢ (link)
+- **Constraint families: assign … 1,000 rows · capacity … 100 rows · link … 100,000 rows · total 101,100 rows**
+
+Put capacity `6000`, press Tab
+You see: the note now says the placeholders were replaced with **6000**. Put `5000` back.
+
+Press: **Open in Live Editor**
+You see (after about half a minute): **Constraints · 101,100**, paged, starting with assign[1]
+
+Press: **Matrix Form**
+You see: **Indexed form (as read from the file)** with the same three families, then (after about half a minute) Rows **101,100**, Columns **100,100**, Nonzeros **400,100**, Integer columns **100**
+
+Press: **Chat**. Press **Load Problem** → **Upload**, choose `capc.txt` again, press **Solve in Chat**
+You see: the indexed model above the result and **no time limit — runs until proven optimal**, with the best plan, proven bound and gap updating while SCIP works. When it finishes: **Optimal**, objective **11,646,596.974** (the published optimum)
+
+Put this in the Chat box (many numbers, no model) and press **Solve Problem**:
+
+```
+1.5 2.5 3.5 4.5 5.5 6.5 7.5 8.5 9.5 10.5 11.5 12.5 13.5 14.5 15.5 16.5 17.5 18.5 19.5 20.5 21.5 22.5 23.5 24.5 25.5 26.5 27.5 28.5 29.5 30.5 31.5 32.5 33.5 34.5 35.5 36.5 37.5 38.5 39.5 40.5 41.5 42.5 43.5 44.5 45.5 46.5 47.5 48.5 49.5 50.5 51.5 52.5 53.5 54.5 55.5 56.5 57.5 58.5 59.5 60.5 61.5 62.5 63.5 64.5 65.5 66.5 67.5 68.5 69.5 70.5 71.5 72.5 73.5 74.5 75.5 76.5 77.5 78.5 79.5 80.5 81.5 82.5 83.5 84.5 85.5 86.5 87.5 88.5 89.5 90.5 91.5 92.5 93.5 94.5 95.5 96.5 97.5 98.5 99.5 100.5 101.5 102.5 103.5 104.5 105.5 106.5 107.5 108.5 109.5 110.5 111.5 112.5 113.5 114.5 115.5 116.5 117.5 118.5 119.5 120.5 121.5 122.5 123.5 124.5 125.5 126.5 127.5 128.5 129.5 130.5 131.5 132.5 133.5 134.5 135.5 136.5 137.5 138.5 139.5 140.5 141.5 142.5 143.5 144.5 145.5 146.5 147.5 148.5 149.5 150.5 151.5 152.5 153.5 154.5 155.5 156.5 157.5 158.5 159.5 160.5 161.5 162.5 163.5 164.5 165.5 166.5 167.5 168.5 169.5 170.5 171.5 172.5 173.5 174.5 175.5 176.5 177.5 178.5 179.5 180.5 181.5 182.5 183.5 184.5 185.5 186.5 187.5 188.5 189.5 190.5 191.5 192.5 193.5 194.5 195.5 196.5 197.5 198.5 199.5 200.5
+```
+
+You see: **Not sent to AI**, "This is mostly numbers … reads as a data file, not a description"
+
+---
+
+## 22. Ask about the problem (Chat)
+
+Reload. Press **OR-Learn example**, then **Solve Problem**.
+You see: **Optimal**, objective **2,200**. The box now says *Ask about Production planning: maximize profit — e.g. Which constraints are binding?*
+
+Put each line below in the Chat box and press **Ask** (the button changes from Solve Problem to Ask):
+
+| Type | You see | Tokens |
+|---|---|---|
+| `What is the optimal profit?` | The maximum objective value is **2,200**; Status **Optimal** | `0 tokens`, green chip **Answered from the saved solution** |
+| `Are all of them integers?` | **No** — 0 of 2 are integer/binary; 2 continuous | 0 |
+| `Which constraints are binding?` | **2 of 2 constraints are binding**: Wood (shadow price 1), Labor (shadow price 4) | 0 |
+| `How many tables?` | `tables` … **value 14** | 0 |
+| `What are the shadow prices?` | Labor 4, Wood 1 | 0 |
+| `How big is the matrix?` | 2 variables, 2 constraints, A is 2 × 2, 4 non-zeros | 0 |
+| `For learning about this OR problem, I need the recipe of a food item` | **Declined — not about this problem** | 0 |
+| `What is the capital of France?` | Declined | 0 |
+| `Why is Labor binding?` | With an AI key: a short explanation using only this model's numbers, chip **AI analysis of this problem**, about 1,500–2,000 tokens. Without a key: the Labor facts plus "A fuller explanation needs an AI provider" | key: ~1,700 · no key: 0 |
+
+Under a 0-token answer press **Explain with AI** (only with a key).
+You see: a new AI answer about the same question, with its token count.
+
+Put `A bakery makes bread (profit 3) and cakes (profit 5) with 40 oven hours, 2 per bread and 3 per cake; maximize profit.`
+You see: it is treated as a **new problem** (needs an AI key), not a question.
+
+---
+
+## 23. Chat history (left panel)
+
+The **Chats** panel is on the left. Every chat is saved automatically.
+You see for each chat: its title, date and time, **N tokens** (green `0 tokens` when no AI was used) and its size on disk.
+At the top: total chats · total tokens · total size.
+
+Press **⋯** next to a chat.
+You see: AI tokens (in/out/calls), **Size on disk**, **Memory when open**, messages and questions, and each problem with its class, size, status, objective, solver, revisions and tokens.
+
+Press **New chat**.
+You see: the empty "What would you like to optimize?" page. The old chat is still in the list.
+
+Press the old chat's title.
+You see: the conversation, results, Live Editor edits (Model Playground → Live Editor) and Matrix Form come back.
+
+Press the panel icon at the top right of the panel.
+You see: the panel closes; a panel icon appears left of **OR Studio**. Press it to open the panel again.
+
+Press **⋯** → **Delete** on a chat.
+You see: "Chat deleted." and it leaves the list.
+
+Chats are files in `data/history/` (or `$ORSTUDIO_DATA_DIR/history`); delete that folder to clear all history.

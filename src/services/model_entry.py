@@ -37,7 +37,8 @@ def source_hash(text: str, fmt: str) -> str:
     return hashlib.sha1(f"{fmt}\n{text}".encode("utf-8")).hexdigest()[:12]
 
 
-def parse_structured(text: str, fmt: str) -> ParseOutcome:
+def parse_structured(text: str, fmt: str, capacity: Optional[float] = None) -> ParseOutcome:
+    """``capacity`` replaces OR-Library 'capacity' placeholders (ignored by other formats)."""
     digest = source_hash(text, fmt)
     if fmt == "orlearn":
         from src.modeling.orlearn_adapter import ORLearnUnavailable, build_from_plan
@@ -71,6 +72,15 @@ def parse_structured(text: str, fmt: str) -> ParseOutcome:
             return ParseOutcome(False, fmt, message=str(exc), source_hash=digest)
         info = {"sets": result.sets, "params": result.params, "indexed": result.indexed_variables}
         return ParseOutcome(True, fmt, result.spec, notes=result.notes, ampl=info, source_hash=digest)
+    if fmt == "orlib":
+        from src.ingestion.orlib_reader import OrlibError, build_spec, indexed_info, read_cap
+
+        try:
+            instance = read_cap(text, capacity=capacity)
+            spec = build_spec(instance)
+        except (OrlibError, ModelValidationError) as exc:
+            return ParseOutcome(False, fmt, message=str(exc), source_hash=digest)
+        return ParseOutcome(True, fmt, spec, notes=instance.notes, ampl=indexed_info(instance), source_hash=digest)
     return ParseOutcome(False, fmt, message=f"'{fmt}' is not a structured format.", source_hash=digest)
 
 
@@ -88,7 +98,7 @@ class ImportOutcome:
     parse: Optional[ParseOutcome] = None
 
 
-def import_upload(filename: str, data: bytes) -> ImportOutcome:
+def import_upload(filename: str, data: bytes, capacity: Optional[float] = None) -> ImportOutcome:
     size = len(data)
     lower = filename.lower()
     if size == 0:
@@ -122,9 +132,9 @@ def import_upload(filename: str, data: bytes) -> ImportOutcome:
     elif parsed.get("type") == "pdf":
         preview["pages"] = len(parsed.get("pages", []))
     detection = detect_format(text)
-    if detection.format in ("orlearn", "ampl"):
+    if detection.format in ("orlearn", "ampl", "orlib"):
         label = FORMAT_LABELS[detection.format]
-        outcome = parse_structured(text, detection.format)
+        outcome = parse_structured(text, detection.format, capacity=capacity)
         if outcome.ok and outcome.spec is not None:
             return ImportOutcome(True, filename, size, "model", spec=outcome.spec, text=text, preview=preview,
                                  message=f"Found an {label} model in the file.",

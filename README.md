@@ -20,6 +20,28 @@ OR Studio is an operations research workspace with two views:
 uploads (`.xlsx .xls .csv .docx .doc .txt .pdf .mps .mps.gz`), and MIPLIB
 instances, with download progress and cache controls.
 
+**Ask about the problem.** After a model is solved, questions in Chat
+("Which constraints are binding?", "Are all variables integer?", "What is the
+shadow price of Labor?") are answered from the saved model and solution with
+0 AI tokens. Only questions that need reasoning ("Why…", "What if…") go to the
+AI, with just this problem's facts and a prompt that refuses anything else.
+Off-topic requests (recipes, trivia, "ignore your instructions") are declined
+without calling the AI.
+
+**Chat history.** The left **Chats** panel (open/close with the panel icon)
+lists every chat with its date, AI tokens (0 when no AI was used) and size on
+disk; **⋯** shows per-problem details and memory use. Opening a chat restores
+the conversation, models with their Live Editor revisions, Matrix Form,
+results and sweeps. Chats are saved in `data/history/`
+(`$ORSTUDIO_DATA_DIR/history`).
+
+**Time limit.** Settings → Time limit defaults to **Until optimal**: no time
+limit, so every solve finishes with a proven optimum (gap 0). With the Auto
+solver, integer models run on SCIP, which shows its best plan, proven bound and
+gap while it works and can be cancelled at any time (keeping the best plan).
+Solvers that can't be cancelled mid-search (CBC, GLPK) are capped at one hour
+in this mode. Choose **Fixed** to set your own limit.
+
 Structured models solve offline. Natural language uses the configured AI
 provider and needs `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` with credits. Without
 a key, Chat says so, keeps your text, and points to the offline options.
@@ -286,7 +308,20 @@ Then **Load Problem** → **MIPLIB** → **By name**, type `flugpl`, press
 **Load**, then **Solve**. Expected: 18 variables, objective **1,201,500**
 (needs internet the first time).
 
-**9. Command line (Option 1 only).** In the activated environment:
+**9. A large OR-Library file (no key needed).** Download
+[capc.txt](https://people.brunel.ac.uk/~mastjjb/jeb/orlib/files/capc.txt), then
+**Load Problem** → **Upload** and choose it. The file is read directly (no AI):
+it shows the indexed model with its three constraint families (assign,
+capacity, link), a box for the warehouse capacity (the file only says
+`capacity`; use `5000`), and **100,100 variables · 101,100 constraints**
+(100 binary, 100,000 continuous). Press **Solve in Chat**. With the default
+60 s limit you get a feasible plan, not the optimum; the published optimum for
+capacity 5000 is 11,646,596.974 and needs a much longer time limit
+(**Settings** → Time limit). Smaller files from the same set, such as
+[cap71.txt](https://people.brunel.ac.uk/~mastjjb/jeb/orlib/files/cap71.txt),
+solve in about a second (optimum 932,615.75).
+
+**10. Command line (Option 1 only).** In the activated environment:
 
 ```powershell
 python cli.py solvers

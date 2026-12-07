@@ -318,7 +318,8 @@ def render_algebraic_form(
         st.metric("Rows", f"{stated.m:,}", border=True)
         st.metric("Columns", f"{stated.n:,}", border=True)
         st.metric("Nonzeros", f"{stated.nnz:,}", border=True)
-        st.metric("Density", f"{stated.density:.2%}", border=True)
+        st.metric("Density", f"{stated.density:.2%}" if stated.density >= 0.01 else f"{stated.density:.4%}",
+                  border=True)
         st.metric(
             "Rank of A",
             "—" if rep.rank.rank is None else f"{rep.rank.rank:,}",

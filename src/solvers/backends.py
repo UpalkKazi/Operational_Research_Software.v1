@@ -105,14 +105,20 @@ def compatibility(spec: ModelSpec, key: str) -> Tuple[bool, str]:
     return True, ""
 
 
-def resolve(spec: ModelSpec, key: str) -> Tuple[Optional[str], str]:
+def resolve(spec: ModelSpec, key: str, until_optimal: bool = False) -> Tuple[Optional[str], str]:
+    """``until_optimal``: no time limit, so integer models need a solver that can be
+    cancelled mid-search (SCIP)."""
     if key != "auto":
         ok, reason = compatibility(spec, key)
         return (key, f"Using {SOLVERS[key]['full']} as selected.") if ok else (None, reason)
     stats = spec.stats()
     avail = availability()
-    if spec.is_mip and (stats["variables"] > 2000 or spec.metadata.get("miplib_instance")) and avail["cvxpy_scip"]["available"]:
-        return "cvxpy_scip", f"Auto chose SCIP: integer model with {stats['variables']:,} variables."
+    if spec.is_mip and avail["cvxpy_scip"]["available"]:
+        if until_optimal:
+            return "cvxpy_scip", (f"Auto chose SCIP: integer model with {stats['variables']:,} variables, solved to proven "
+                                  "optimality with no time limit (Cancel keeps the best plan found).")
+        if stats["variables"] > 2000 or spec.metadata.get("miplib_instance"):
+            return "cvxpy_scip", f"Auto chose SCIP: integer model with {stats['variables']:,} variables."
     if avail["pulp_cbc"]["available"]:
         kind = "integer model" if spec.is_mip else "linear program"
         return "pulp_cbc", f"Auto chose CBC: {kind} with {stats['variables']:,} variables (exact simplex/branch-and-cut)."
@@ -122,11 +128,15 @@ def resolve(spec: ModelSpec, key: str) -> Tuple[Optional[str], str]:
     return None, "No compatible solver is installed."
 
 
+NO_CANCEL_CAP = 3600.0
+
+
 def _result(**kwargs) -> Dict[str, Any]:
     base = {
         "status": "Error", "kind": "error", "objective": None, "variables": {}, "constraints": {},
         "reduced_costs": {}, "gap": None, "messages": [], "backend": "", "requested": "", "resolved": "",
         "explanation": "", "elapsed": 0.0, "solve_time": 0.0, "time_limit": None, "stats": {},
+        "stop_reason": None, "gap_tol": 0.0,
     }
     base.update(kwargs)
     return base
@@ -154,29 +164,40 @@ def solve_spec(
     cancel: Optional[threading.Event] = None,
     handle: Optional[Dict[str, Any]] = None,
     mps_path: Optional[str] = None,
+    gap_tol: float = 0.0,
+    stall_seconds: Optional[float] = None,
 ) -> Dict[str, Any]:
+    """``gap_tol`` stops integer searches once the plan is proven within that
+    relative gap; ``stall_seconds`` stops them when neither the best plan nor the
+    bound has improved for that long (SCIP only)."""
     start = time.perf_counter()
+    handle = handle if handle is not None else {}
+    handle.update(gap_tol=gap_tol or 0.0, stall_seconds=stall_seconds or None)
     stats = spec.stats()
     issues = spec.issues()
     if issues:
         return _result(status="Invalid model", kind="error", requested=key, stats=stats,
                        messages=[i["message"] for i in issues])
-    resolved, explanation = resolve(spec, key)
+    resolved, explanation = resolve(spec, key, until_optimal=not time_limit)
     if resolved is None:
         return _result(status="Not run", kind="unsupported", requested=key, explanation=explanation,
                        messages=[explanation], stats=stats)
+    if not time_limit and spec.is_mip and not SOLVERS[resolved]["cancel"]:
+        time_limit = NO_CANCEL_CAP
+        explanation += (f" {SOLVERS[resolved]['label']} can't be cancelled mid-search, so it is capped at "
+                        f"{NO_CANCEL_CAP:g}s; choose SCIP to run without a limit.")
     if cancel is not None and cancel.is_set():
         return _result(status="Cancelled", kind="cancelled", requested=key, resolved=resolved, stats=stats)
     runner = {"pulp_cbc": _solve_cbc, "cvxpy_osqp": _solve_cvxpy, "cvxpy_glpk": _solve_cvxpy, "cvxpy_scip": _solve_scip}[resolved]
     try:
-        result = runner(spec, resolved, time_limit, cancel, handle if handle is not None else {}, mps_path)
+        result = runner(spec, resolved, time_limit, cancel, handle, mps_path)
     except Exception as exc:  # solver crashed: report it, never hide it
         result = _result(status="Error", kind="error", messages=[f"{SOLVERS[resolved]['full']} failed: {exc}"])
     if result["kind"] not in ("cancelled",) and cancel is not None and cancel.is_set():
         result["messages"].append("Cancellation was requested but this solver finished first.")
     result.update(
         requested=key, resolved=resolved, explanation=explanation, stats=stats, time_limit=time_limit,
-        elapsed=round(time.perf_counter() - start, 4),
+        elapsed=round(time.perf_counter() - start, 4), gap_tol=gap_tol or 0.0,
     )
     if not result.get("backend"):
         result["backend"] = SOLVERS[resolved]["full"]
@@ -213,18 +234,25 @@ def _solve_cbc(spec, key, time_limit, cancel, handle, mps_path):
             prob += pulp.LpConstraint(expr, pulp.LpConstraintGE, safe, c.rhs)
         else:
             prob += pulp.LpConstraint(expr, pulp.LpConstraintEQ, safe, c.rhs)
-    solver = pulp.PULP_CBC_CMD(msg=False, timeLimit=time_limit if time_limit else None)
+    gap_tol = float(handle.get("gap_tol") or 0.0) if spec.is_mip else 0.0
+    solver = pulp.PULP_CBC_CMD(msg=False, timeLimit=time_limit if time_limit else None,
+                               gapRel=gap_tol if gap_tol > 0 else None)
     t0 = time.perf_counter()
     prob.solve(solver)
     solve_time = time.perf_counter() - t0
     sol_status = getattr(prob, "sol_status", None)
     status_code = prob.status
     messages: List[str] = []
+    stop_reason = None
     hit_limit = bool(time_limit) and solve_time >= 0.95 * float(time_limit)
-    if sol_status == pulp.LpSolutionOptimal or (sol_status is None and status_code == 1):
+    if (sol_status == pulp.LpSolutionOptimal or (sol_status is None and status_code == 1)) and gap_tol > 0:
+        # CBC reports "optimal" both for an exact proof and for stopping at gapRel.
+        status, kind, stop_reason = f"Optimal within {gap_tol:.2%}", "feasible", "gap"
+        messages.append(f"CBC stopped once the plan was within the {gap_tol:.2%} gap tolerance (it may also be exactly optimal).")
+    elif sol_status == pulp.LpSolutionOptimal or (sol_status is None and status_code == 1):
         status, kind = "Optimal", "optimal"
     elif sol_status == pulp.LpSolutionIntegerFeasible:
-        status, kind = "Feasible (time limit)", "feasible"
+        status, kind, stop_reason = "Feasible (time limit)", "feasible", "time_limit"
         messages.append(f"CBC stopped at the {time_limit:g}s time limit with a feasible, not proven optimal, solution.")
     elif status_code == -1 or sol_status == pulp.LpSolutionInfeasible:
         status, kind = "Infeasible", "infeasible"
@@ -255,6 +283,7 @@ def _solve_cbc(spec, key, time_limit, cancel, handle, mps_path):
         status=status, kind=kind, objective=objective, variables=values,
         constraints=_activities(spec, values, duals) if values else {}, reduced_costs=reduced,
         messages=messages, solve_time=round(solve_time, 4), backend=SOLVERS[key]["full"],
+        stop_reason=stop_reason,
     )
 
 
@@ -401,6 +430,80 @@ def _solve_cvxpy(spec, key, time_limit, cancel, handle, mps_path):
 #  SCIP via PySCIPOpt
 # ---------------------------------------------------------------------------
 
+def _moved(a: Optional[float], b: Optional[float]) -> bool:
+    if a is None or b is None:
+        return a is not b
+    return abs(a - b) > 1e-9 * max(1.0, abs(a))
+
+
+def estimate_remaining(history: List[Tuple[float, float]], gap_tol: float = 0.0, window: float = 60.0) -> Optional[float]:
+    """Seconds until the gap reaches ``gap_tol`` if it keeps closing at the rate of
+    the last ``window`` seconds; ``inf`` when it is barely moving, ``None`` while
+    there is too little history to tell."""
+    if len(history) < 2:
+        return None
+    t1, g1 = history[-1]
+    recent = [(t, g) for t, g in history if t >= t1 - window]
+    t0, g0 = recent[0]
+    if t1 - t0 < 15:
+        return None
+    rate = (g0 - g1) / (t1 - t0)
+    remaining = max(g1 - gap_tol, 0.0)
+    if remaining == 0:
+        return 0.0
+    if rate <= 0 or remaining / rate > 6 * 3600:
+        return math.inf
+    return remaining / rate
+
+
+def _progress_handler(report, stall_seconds: Optional[float], handle: Dict[str, Any], gap_tol: float):
+    from pyscipopt import SCIP_EVENTTYPE, Eventhdlr
+
+    class Progress(Eventhdlr):
+        def eventinit(self):
+            self.last = 0.0
+            self.changed = time.monotonic()
+            self.prev: Tuple[Optional[float], Optional[float]] = (None, None)
+            self.history: List[Tuple[float, float]] = []
+            self.model.catchEvent(SCIP_EVENTTYPE.BESTSOLFOUND, self)
+            self.model.catchEvent(SCIP_EVENTTYPE.NODESOLVED, self)
+
+        def eventexit(self):
+            self.model.dropEvent(SCIP_EVENTTYPE.BESTSOLFOUND, self)
+            self.model.dropEvent(SCIP_EVENTTYPE.NODESOLVED, self)
+
+        def eventexec(self, event):
+            now = time.monotonic()
+            try:
+                m = self.model
+                best, bound = m.getPrimalbound(), m.getDualbound()
+                has_sol = m.getNSols() > 0 and abs(best) < 1e19
+                best = best if has_sol else None
+                if _moved(best, self.prev[0]) or _moved(bound, self.prev[1]):
+                    self.prev, self.changed = (best, bound), now
+                if stall_seconds and has_sol and now - self.changed >= stall_seconds:
+                    handle["stalled"] = True
+                    m.interruptSolve()
+                    return {}
+                if now - self.last < 1.0:
+                    return {}
+                self.last = now
+                gap = m.getGap()
+                gap = gap if math.isfinite(gap) and gap < 10 else None
+                if gap is not None:
+                    self.history.append((now, gap))
+                    self.history = [h for h in self.history if h[0] >= now - 120]
+                if callable(report):
+                    eta = estimate_remaining(self.history, gap_tol) if gap is not None else (math.inf if has_sol else None)
+                    report({"best": best, "bound": bound, "gap": gap, "nodes": m.getNNodes(), "eta": eta,
+                            "idle": now - self.changed, "stall": stall_seconds})
+            except Exception:
+                pass
+            return {}
+
+    return Progress()
+
+
 def _solve_scip(spec, key, time_limit, cancel, handle, mps_path):
     from pyscipopt import Model, quicksum
 
@@ -446,6 +549,13 @@ def _solve_scip(spec, key, time_limit, cancel, handle, mps_path):
                 model.addCons(lhs == c.rhs, name=f"c{j}")
     if cancel is not None and cancel.is_set():
         return _result(status="Cancelled", kind="cancelled", backend=SOLVERS[key]["full"])
+    report, stall = handle.get("report"), handle.get("stall_seconds")
+    gap_tol = float(handle.get("gap_tol") or 0.0)
+    if gap_tol > 0:
+        model.setParam("limits/gap", gap_tol)
+    if spec.is_mip and (callable(report) or stall):
+        model.includeEventhdlr(_progress_handler(report, stall, handle, gap_tol), "orstudio_progress",
+                               "Reports bounds to the UI and stops stalled searches")
     t0 = time.perf_counter()
     # optimize() keeps the GIL for the whole solve, which would block both the
     # UI thread and interruptSolve(); optimizeNogil() releases it.
@@ -457,12 +567,23 @@ def _solve_scip(spec, key, time_limit, cancel, handle, mps_path):
     raw = model.getStatus()
     has_sol = model.getNSols() > 0
     gap = None
+    stop_reason = None
     if raw == "optimal":
         status, kind = "Optimal", "optimal"
+    elif raw == "userinterrupt" and handle.get("stalled") and has_sol:
+        span = f"{stall / 60:g} min" if stall >= 60 else f"{stall:g} s"
+        status, kind, stop_reason = f"Stalled (no progress for {span})", "feasible", "stalled"
+        messages.append(f"Neither the best plan nor the proven bound improved for {span}, so the search "
+                        "was stopped. Settings → Stop when stalled changes this.")
     elif raw == "userinterrupt":
         status, kind = ("Cancelled (best solution kept)", "cancelled") if has_sol else ("Cancelled", "cancelled")
-    elif raw in ("timelimit", "gaplimit", "nodelimit", "sollimit", "memlimit", "totalnodelimit", "stallnodelimit") and has_sol:
+        stop_reason = "cancelled"
+    elif raw == "gaplimit" and has_sol:
+        status, kind, stop_reason = f"Optimal within {gap_tol:.2%}", "feasible", "gap"
+        messages.append(f"Stopped once the plan was proven within the {gap_tol:.2%} gap tolerance.")
+    elif raw in ("timelimit", "nodelimit", "sollimit", "memlimit", "totalnodelimit", "stallnodelimit") and has_sol:
         status, kind = "Feasible (time limit)" if raw == "timelimit" else f"Feasible ({raw})", "feasible"
+        stop_reason = "time_limit" if raw == "timelimit" else raw
     elif raw == "timelimit":
         status, kind = "Time limit (no solution)", "no_solution"
     elif raw == "infeasible":
@@ -498,4 +619,5 @@ def _solve_scip(spec, key, time_limit, cancel, handle, mps_path):
         status=status, kind=kind, objective=objective, variables=values,
         constraints=_activities(spec, values, {}) if values and len(spec.constraints) <= 20000 else {},
         gap=gap, messages=messages, solve_time=round(solve_time, 4), backend=SOLVERS[key]["full"],
+        stop_reason=stop_reason,
     )

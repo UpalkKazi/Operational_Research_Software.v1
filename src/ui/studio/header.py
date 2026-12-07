@@ -36,6 +36,7 @@ def solver_format(key: str) -> str:
 def render() -> None:
     w = state.ws()
     record = w.active()
+
     with st.container(key="ors_topbar", horizontal=True, vertical_alignment="center", gap="small"):
         st.html('<div class="ors-brand"><span class="mark" aria-hidden="true">OR</span><span class="word">OR Studio</span></div>')
         state.bound(
@@ -63,8 +64,28 @@ def settings_panel(where: str) -> None:
     st.markdown("**Default solver**")
     state.bound(st.selectbox, "solver", f"solver_{where}", label="Solver", options=solver_options(),
                 format_func=lambda k: SOLVERS[k]["full"], label_visibility="collapsed")
-    state.bound(st.number_input, "time_limit", f"tl_{where}", label="Time limit (seconds)", min_value=1, max_value=3600, step=5,
-                help="Integer models that hit this limit report the best plan found as Feasible, not Optimal.")
+    st.markdown("**Time limit**")
+    state.bound(st.segmented_control, "time_limit_mode", f"tlm_{where}", label="Time limit", options=["auto", "fixed"],
+                format_func=lambda k: {"auto": "Until optimal", "fixed": "Fixed"}[k], selection_mode="single",
+                required=True, label_visibility="collapsed",
+                help="How long the solver may search. Integer models that hit a fixed limit stop and report the best "
+                     "plan found as Feasible instead of Optimal.")
+    if state.auto_limit():
+        st.caption("No time limit: every solve runs until the solver proves the plan optimal (or within the gap "
+                   "tolerance below). Integer models use SCIP with Auto, so **Cancel solve** stays available and keeps "
+                   "the best plan found.")
+    else:
+        state.bound(st.number_input, "time_limit", f"tl_{where}", label="Seconds", min_value=1, max_value=3600, step=5,
+                    help="Integer models that hit this limit report the best plan found as Feasible, not Optimal.")
+    st.markdown("**Integer models: stop early**")
+    state.bound(st.selectbox, "gap_tol", f"gaptol_{where}", label="Gap tolerance", options=[0.0, 0.0001, 0.001, 0.01],
+                format_func=lambda g: "Exact (prove optimal)" if not g else f"Within {g:.2%} of optimal",
+                help="Stop once the best plan is proven to be at most this far from the best possible value. "
+                     "Closing the last fraction of a percent is often most of the run time.")
+    state.bound(st.selectbox, "stall_minutes", f"stall_{where}", label="Stop when stalled", options=[0, 1, 2, 5, 10, 30],
+                format_func=lambda m: "Never" if not m else f"No progress for {m} min",
+                help="Stops the search when neither the best plan nor the proven bound has improved for this long, "
+                     "and keeps the best plan. SCIP only.")
     st.markdown("**Installed solvers**")
     rows = []
     for key in SOLVER_ORDER:

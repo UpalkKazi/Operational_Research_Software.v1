@@ -10,23 +10,32 @@ from typing import Any, Dict, Optional
 import streamlit as st
 
 from src.modeling.format_detect import FORMAT_LABELS, detect_format
-from src.services import jobs
-from src.services.ai_service import provider_status, run_natural_language
+from src.services import jobs, qa, usage
+from src.services.ai_service import not_a_description, provider_status, run_natural_language
 from src.services.interpretation import fmt as fmt_num
 from src.services.model_entry import parse_structured
 from src.services.workspace import Run, _id
 from src.solvers.backends import SOLVERS
 from src.ui.studio import state, styles
 from src.ui.studio.header import solver_format, solver_options
+from src.ui.studio.mathview import show_indexed
 from src.ui.studio.results import render_run, solver_label
 from src.ui.studio.styles import chip
 
-FORMATS = ["auto", "natural", "orlearn", "ampl"]
-STRUCTURED = ("orlearn", "ampl")
+FORMATS = ["auto", "natural", "orlearn", "ampl", "orlib", "question"]
+STRUCTURED = ("orlearn", "ampl", "orlib")
 PLACEHOLDER = (
     "Describe a problem in plain words, or paste an OR-Learn or AMPL-style model, e.g.\n"
     "maximize profit: 45*chairs + 80*tables;"
 )
+ANSWER_CHIPS = {
+    "data": ("optimal", "Answered from the saved solution"),
+    "small_talk": ("neutral", "Answered"),
+    "ai": ("info", "AI analysis of this problem"),
+    "refused": ("edited", "Declined — not about this problem"),
+    "needs_ai": ("edited", "Needs an AI provider"),
+    "no_model": ("edited", "No problem loaded"),
+}
 
 
 # ---------------------------------------------------------------------------
@@ -60,12 +69,20 @@ def submission_status(message: Dict[str, Any]) -> tuple:
     if reply is None:
         return "neutral", "Received"
     kind = reply["kind"]
+    if kind == "answer":
+        if not reply.get("handled"):
+            return "running", "Thinking"
+        if reply.get("error"):
+            return "error", "Failed"
+        return ANSWER_CHIPS.get(reply.get("source"), ("neutral", "Answered"))
     if kind == "choose_format":
         return ("info", "Format chosen") if reply.get("chosen") else ("edited", "Needs a format choice")
     if kind == "parse_error":
         return "error", "Parse error — not sent to AI"
     if kind == "credentials":
         return "edited", "Needs AI credentials"
+    if kind == "not_sent":
+        return "edited", "Not sent to AI"
     if kind in ("ai_job", "library_run") and not reply.get("handled"):
         return "running", "Working"
     if reply.get("error"):
@@ -93,7 +110,8 @@ def submit() -> None:
     if not text.strip():
         state.flash("Type a problem or load one first.", "warning")
         return
-    submission = {"text": text, "format": state.pref("fmt"), "solver": state.pref("solver"), "time_limit": float(state.pref("time_limit"))}
+    submission = {"text": text, "format": state.pref("fmt"), "solver": state.pref("solver"),
+                  "time_limit": None if state.auto_limit() else float(state.pref("time_limit"))}
     for message in reversed(w.messages):
         if message["kind"] == "submission":
             same = all(message.get(k) == v for k, v in submission.items())
@@ -116,10 +134,20 @@ def process(message: Dict[str, Any], chosen: Optional[str] = None) -> None:
             w.add_message("assistant", "choose_format", submission=message["id"], candidates=detection.candidates, reasons=detection.reasons)
             return
         fmt = detection.format
+        if fmt == "natural" and qa.looks_like_question(text) and (w.active() is not None or qa.is_general_question(text)):
+            fmt = "question"
     message["resolved_format"] = fmt
+
+    if fmt == "question":
+        ask(message)
+        return
 
     if fmt in STRUCTURED:
         outcome = parse_structured(text, fmt)
+        if not outcome.ok and w.active() is not None and qa.looks_like_question(text):
+            message["resolved_format"] = "question"
+            ask(message)
+            return
         if not outcome.ok:
             lines = text.splitlines()
             snippet = lines[outcome.line - 1] if outcome.line and 0 < outcome.line <= len(lines) else ""
@@ -148,16 +176,22 @@ def process(message: Dict[str, Any], chosen: Optional[str] = None) -> None:
         if outcome.ampl:
             source["ampl"] = outcome.ampl
         record = w.add_model(outcome.spec, name, source)
-        w.submit_run(record.id, solver, limit, origin="chat")
+        w.submit_run(record.id, solver, limit if limit is not None else state.time_limit_for(record.baseline), origin="chat",
+                     **state.solve_options())
         w.add_message("assistant", "run", submission=message["id"], model_id=record.id, format=fmt, notes=outcome.notes)
         clear_draft()
         return
 
+    reason = not_a_description(text)
+    if reason:
+        w.add_message("assistant", "not_sent", submission=message["id"], error=reason)
+        return
     status = provider_status()
     if not status["configured"]:
         w.add_message("assistant", "credentials", submission=message["id"], reason=status["reason"])
         return
-    job = jobs.submit("ai", "Natural-language solve", lambda job: run_natural_language(job, text, solver, limit))
+    options = state.solve_options()
+    job = jobs.submit("ai", "Natural-language solve", lambda job: run_natural_language(job, text, solver, limit, options))
     w.add_message("assistant", "ai_job", submission=message["id"], job_id=job.id, provider=status["provider"], model=status["model"])
     clear_draft()
 
@@ -176,6 +210,60 @@ def choose_format(choice_id: str, fmt: str) -> None:
     process(message, chosen=fmt)
 
 
+def ask(message: Dict[str, Any], force_ai: bool = False) -> None:
+    """Answer a question about the active model: saved data first, scoped AI only when needed."""
+    w = state.ws()
+    record = w.active()
+    text = message["text"]
+    if record is None:
+        w.add_message("assistant", "answer", submission=message["id"], handled=True, source="no_model", usage=usage.empty(),
+                      text="Questions here are answered about **the problem in this chat**, and none is loaded yet. "
+                           "Describe a problem, paste a model, or use **Load Problem** — then ask about its solution.")
+        clear_draft()
+        return
+    ctx = qa.context_for(w, record.id)
+    result = qa.answer(text, ctx, force_ai=force_ai)
+    base = {"submission": message["id"], "model_id": record.id, "model_name": record.name, "question": text,
+            "topics": result.topics, "auto": message.get("format") == "auto"}
+    if result.source != "needs_ai":
+        w.add_message("assistant", "answer", handled=True, text=result.text, source=result.source, usage=usage.empty(), **base)
+        clear_draft()
+        return
+    status = provider_status()
+    if not status["configured"]:
+        note = ("A fuller explanation needs an AI provider, and none is configured. "
+                if result.text else "This needs reasoning beyond the saved solution data, and no AI provider is configured. ")
+        w.add_message("assistant", "answer", handled=True, source="data" if result.text else "needs_ai", usage=usage.empty(),
+                      text=(result.text + "\n\n" if result.text else "") + f"_{note}Add a key in `.env` to get explanations._", **base)
+        clear_draft()
+        return
+    facts, history = result.text, _qa_history(record.id)
+
+    def work(job):
+        job.set_progress("Thinking about this problem")
+        answer = qa.ask_ai(text, ctx, facts, history)
+        return {"text": answer.text, "source": answer.source}
+
+    job = jobs.submit("qa", f"Question about {record.name}", work)
+    w.add_message("assistant", "answer", job_id=job.id, facts=facts, provider=status["provider"], model=status["model"], **base)
+    clear_draft()
+
+
+def _qa_history(model_id: str) -> list:
+    return [(m.get("question", ""), m.get("text", "")) for m in state.ws().messages
+            if m["kind"] == "answer" and m.get("model_id") == model_id and m.get("source") in ("data", "ai")]
+
+
+def _explain_with_ai(answer_id: str) -> None:
+    w = state.ws()
+    answer = w.message(answer_id)
+    submission = w.message(answer["submission"]) or {}
+    w.activate(answer["model_id"])
+    message = w.add_message("user", "submission", **{k: submission.get(k) for k in ("text", "solver", "time_limit")},
+                            format="question", resolved_format="question", note="Asked for an AI explanation")
+    ask(message, force_ai=True)
+
+
 def poll_messages() -> None:
     """Fold finished background jobs (AI pipeline, OR-Learn network, MIPLIB load) into the history."""
     w = state.ws()
@@ -190,12 +278,15 @@ def poll_messages() -> None:
             continue
         message["handled"] = True
         message["elapsed"] = job.elapsed
+        message["usage"] = dict(job.usage)
         if job.error:
             message["cancelled"] = job.cancel_event.is_set() and "cancel" in job.error.lower()
             message["error"] = job.error.split(": ", 1)[-1]
             continue
         if message["kind"] == "ai_job":
             _finish_ai(message, job.result)
+        elif message["kind"] == "answer":
+            message.update(text=job.result["text"], source=job.result["source"])
         elif message["kind"] == "library_run":
             message["result"] = job.result
         elif message["kind"] == "miplib_load":
@@ -219,7 +310,7 @@ def _finish_ai(message: Dict[str, Any], payload: Dict[str, Any]) -> None:
     if payload.get("interpretation"):
         result["ai_interpretation"] = payload["interpretation"]
     run = Run(id=_id("run"), model_id=record.id, revision_id="r0", origin="chat",
-              requested_solver=submission.get("solver", "auto"), time_limit=submission.get("time_limit"),
+              requested_solver=submission.get("solver", "auto"), time_limit=result.get("time_limit") or submission.get("time_limit"),
               job_id=None, status="done", result=result, finished=time.time())
     w.runs[run.id] = run
     record.run_ids.append(run.id)
@@ -269,7 +360,14 @@ def render_submission(message: Dict[str, Any]) -> None:
         meta = [FORMAT_LABELS.get(message.get("format"), message.get("format"))]
         if message.get("format") == "auto" and message.get("detected") in FORMAT_LABELS:
             meta[0] = f"Auto → {FORMAT_LABELS[message['detected']]}"
-        meta += [SOLVERS.get(message["solver"], {}).get("label", message["solver"]), f"{message['time_limit']:g}s limit"]
+        limit = message.get("time_limit")
+        if message.get("resolved_format") == "question":
+            reply = reply_for(message["id"]) or {}
+            meta = [("Auto → question" if message.get("format") == "auto" else "Question")
+                    + (f" about {reply['model_name']}" if reply.get("model_name") else "")]
+        else:
+            meta += [SOLVERS.get(message["solver"], {}).get("label", message["solver"]),
+                     f"{limit:g}s limit" if limit else "no time limit"]
         if message.get("note"):
             meta.append(message["note"])
         if structured:
@@ -331,6 +429,10 @@ def render_reply(message: Dict[str, Any]) -> None:
             _render_miplib(message)
             return
 
+        if kind == "answer":
+            _render_answer(message)
+            return
+
         if message.get("error"):
             st.error(message["error"], icon=":material/error:")
             if kind == "ai_job":
@@ -342,13 +444,18 @@ def render_reply(message: Dict[str, Any]) -> None:
             if record is None:
                 return
             if message.get("steps"):
-                st.caption(" → ".join(f"{s['step']}: {s['detail']}" for s in message["steps"]))
+                tokens = (message.get("usage") or {}).get("total_tokens")
+                st.caption(" → ".join(f"{s['step']}: {s['detail']}" for s in message["steps"])
+                           + (f" · {tokens:,} AI tokens" if tokens is not None else ""))
             orl = record.source.get("orlearn")
             if orl:
                 lib = orl.get("library") or {}
                 st.caption(f"Parsed with the OR-Learn library {lib.get('version', '')} @ {lib.get('commit', '')[:8]} · invoked `{orl.get('invoked')}`")
             for note in message.get("notes") or []:
                 st.caption(f"Note: {note}")
+            indexed = record.source.get("ampl") or {}
+            if indexed.get("latex"):
+                show_indexed(indexed)
             for run in [r for r in w.runs_for(record.id) if r.origin == "chat"]:
                 render_run(run, record, where="chat")
             return
@@ -382,9 +489,38 @@ def _render_library(message: Dict[str, Any]) -> None:
                "They are not LP/MIP models here, so they can't be opened in the Live Editor.")
 
 
+def _render_answer(message: Dict[str, Any]) -> None:
+    if not message.get("handled"):
+        st.markdown(f"Asking **{message.get('provider')}** {message.get('model', '')} about **{message.get('model_name')}** "
+                    "— only this problem's data is sent.")
+        if message.get("facts"):
+            st.markdown(message["facts"])
+        job_progress(message["job_id"])
+        return
+    if message.get("error"):
+        if message.get("facts"):
+            st.markdown(message["facts"])
+        st.error(f"The AI explanation failed: {message['error']}", icon=":material/error:")
+    else:
+        st.markdown(message.get("text", ""))
+    kind, label = ANSWER_CHIPS.get(message.get("source"), ("neutral", "Answered"))
+    tokens = (message.get("usage") or {}).get("total_tokens", 0)
+    about = f" · about {html.escape(message['model_name'])}" if message.get("model_name") else ""
+    st.markdown(f"{chip(kind, label)} &nbsp;<span class='ors-kv'>{tokens:,} tokens{about}</span>", unsafe_allow_html=True)
+    row = st.container(horizontal=True)
+    if message.get("source") == "data" and message.get("model_id") and provider_status()["configured"]:
+        row.button("Explain with AI", key=f"explain_{message['id']}", icon=":material/psychology:",
+                   on_click=_explain_with_ai, args=(message["id"],),
+                   help="Sends only this problem's facts to the AI for a step-by-step explanation (uses tokens).")
+    if message.get("auto") and not message.get("chosen") and message.get("source") in ("data", "refused", "needs_ai"):
+        row.button("Solve as a new problem instead", key=f"asnew_{message['id']}", icon=":material/play_arrow:",
+                   on_click=choose_format, args=(message["id"], "natural"))
+
+
 def _solve_loaded(model_id: str) -> None:
     w = state.ws()
-    w.submit_run(model_id, state.pref("solver"), float(state.pref("time_limit")), origin="chat")
+    w.submit_run(model_id, state.pref("solver"), state.time_limit_for(w.models[model_id].baseline), origin="chat",
+                 **state.solve_options())
 
 
 def _open_loaded(model_id: str) -> None:
@@ -429,7 +565,7 @@ def _render_miplib(message: Dict[str, Any]) -> None:
     pending = any(r.pending for r in runs)
     row.button("Solve", key=f"solve_{message['id']}", type="primary", icon=":material/play_arrow:", disabled=pending,
                on_click=_solve_loaded, args=(record.id,),
-               help=f"Solves with {solver_label(state.pref('solver'))}, {state.pref('time_limit')}s limit. Change in Settings.")
+               help=f"Solves with {solver_label(state.pref('solver'))}, {state.time_limit_label()}. Change in Settings.")
     row.button("Open in Playground", key=f"openml_{message['id']}", icon=":material/open_in_new:", on_click=_open_loaded, args=(record.id,))
     for run in runs:
         render_run(run, record, where="chat")
@@ -473,15 +609,24 @@ def render_composer() -> None:
     draft = state.pref("draft") or ""
     _toolbar_mono_css(draft)
     docked = bool(state.ws().messages)
+    active = state.ws().active()
+    placeholder = (f"Ask about {active.name} — e.g. Which constraints are binding? — or describe a new problem"
+                   if active is not None else PLACEHOLDER)
+    question = False
     with st.container(border=True, key="composer_dock" if docked else "composer"):
-        state.bound(st.text_area, "draft", "draft", label="Problem", placeholder=PLACEHOLDER,
+        state.bound(st.text_area, "draft", "draft", label="Problem", placeholder=placeholder,
                     height=150 if not state.ws().messages else 110, label_visibility="collapsed")
         fmt = state.pref("fmt")
         if fmt == "auto" and draft.strip():
             detection = detect_format(draft)
-            label = {"orlearn": "OR-Learn", "ampl": "AMPL-style", "natural": "Natural Language", "ambiguous": "unclear — you'll be asked"}.get(detection.format)
+            question = detection.format == "natural" and qa.looks_like_question(draft) and active is not None
+            label = {"orlearn": "OR-Learn", "ampl": "AMPL-style", "orlib": "OR-Library data", "natural": "Natural Language",
+                     "ambiguous": "unclear — you'll be asked"}.get(detection.format)
+            if question:
+                label = f"Question about {active.name} (answered from the saved solution when possible)"
             if label:
                 st.caption(f"Detected: {label}")
+        question = question or fmt == "question"
         with st.container(horizontal=True, vertical_alignment="center", gap="small"):
             st.button("Load Problem", key="chat_load", icon=":material/upload_file:", on_click=_open_loader, args=("chat",))
             state.bound(st.selectbox, "fmt", "chat_fmt", label="Format", options=FORMATS, format_func=lambda k: FORMAT_LABELS[k],
@@ -490,7 +635,8 @@ def render_composer() -> None:
                         label_visibility="collapsed", width=170, help="Auto picks CBC, or SCIP for large integer models.")
             st.space("stretch")
             st.html('<span class="ors-kbd"><kbd>Ctrl</kbd>+<kbd>Enter</kbd></span>', width="content")
-            st.button("Solve Problem", key="chat_solve", type="primary", icon=":material/play_arrow:", on_click=submit)
+            st.button("Ask" if question else "Solve Problem", key="chat_solve", type="primary",
+                      icon=":material/send:" if question else ":material/play_arrow:", on_click=submit)
     st.html(CTRL_ENTER_JS, unsafe_allow_javascript=True)
 
 

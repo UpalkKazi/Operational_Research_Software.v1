@@ -11,7 +11,7 @@ from src.modeling.format_detect import FORMAT_LABELS
 from src.services import catalog, jobs, miplib_service
 from src.services.model_entry import MAX_UPLOAD_BYTES, UPLOAD_LABEL, UPLOAD_TYPES, import_upload
 from src.ui.studio import state
-from src.ui.studio.mathview import show_model
+from src.ui.studio.mathview import show_indexed, show_model
 
 
 def close() -> None:
@@ -77,15 +77,25 @@ def _examples_tab(where: str) -> None:
                            type="secondary" if chat_primary else "primary", on_click=_example_to_algebraic, args=(e["id"],))
 
 
+def _upload_source(outcome) -> dict:
+    source = {"kind": "upload", "filename": outcome.filename, "format": outcome.detected}
+    if outcome.parse is not None:
+        source["notes"] = outcome.parse.notes
+        if outcome.parse.ampl:
+            source["ampl"] = outcome.parse.ampl
+    return source
+
+
 def _upload_model_to_chat(key: str) -> None:
     outcome = st.session_state["upload_outcomes"][key]
     w = state.ws()
-    record = w.add_model(outcome.spec, outcome.spec.name or outcome.filename, {"kind": "upload", "filename": outcome.filename,
-                                                                              "format": outcome.detected})
+    record = w.add_model(outcome.spec, outcome.spec.name or outcome.filename, _upload_source(outcome))
     message = w.add_message("user", "submission", text=f"Uploaded {outcome.filename}", format="auto", detected=outcome.detected,
-                            solver=state.pref("solver"), time_limit=float(state.pref("time_limit")), note="file upload")
-    w.submit_run(record.id, state.pref("solver"), float(state.pref("time_limit")), origin="chat")
-    w.add_message("assistant", "run", submission=message["id"], model_id=record.id, format=outcome.detected, notes=[])
+                            solver=state.pref("solver"), time_limit=state.time_limit_for(record.baseline), note="file upload")
+    w.submit_run(record.id, state.pref("solver"), state.time_limit_for(record.baseline), origin="chat",
+                 **state.solve_options())
+    w.add_message("assistant", "run", submission=message["id"], model_id=record.id, format=outcome.detected,
+                  notes=outcome.parse.notes if outcome.parse else [])
     state.go("chat")
     close()
 
@@ -93,8 +103,7 @@ def _upload_model_to_chat(key: str) -> None:
 def _upload_model_to_editor(key: str) -> None:
     outcome = st.session_state["upload_outcomes"][key]
     w = state.ws()
-    record = w.add_model(outcome.spec, outcome.spec.name or outcome.filename, {"kind": "upload", "filename": outcome.filename,
-                                                                              "format": outcome.detected})
+    record = w.add_model(outcome.spec, outcome.spec.name or outcome.filename, _upload_source(outcome))
     state.bump_epoch(record.id)
     state.go("playground", "Live Editor")
     close()
@@ -115,12 +124,19 @@ def _upload_tab() -> None:
     if upload is None:
         return
     data = upload.getvalue()
-    key = hashlib.sha1(upload.name.encode() + data).hexdigest()[:12]
+    file_key = hashlib.sha1(upload.name.encode() + data).hexdigest()[:12]
+    capacity = st.session_state.get(f"upcap_{file_key}")
+    key = f"{file_key}_{capacity}" if capacity is not None else file_key
     outcomes = st.session_state.setdefault("upload_outcomes", {})
     if key not in outcomes:
         with st.spinner(f"Reading {upload.name}…"):
-            outcomes[key] = import_upload(upload.name, data)
+            outcomes[key] = import_upload(upload.name, data, capacity=capacity)
     outcome = outcomes[key]
+    indexed = (outcome.parse.ampl or {}) if outcome.parse is not None else {}
+    if indexed.get("placeholders"):
+        st.number_input(f"Capacity for the {indexed['placeholders']} warehouses marked 'capacity' in the file",
+                        min_value=0.0, value=float(indexed["capacity"]), step=250.0, format="%g", key=f"upcap_{file_key}",
+                        help="OR-Library capa/capb/capc leave capacity as a word; each published optimum uses one value.")
     if not outcome.ok:
         st.error(f"{upload.name}: {outcome.message}", icon=":material/error:")
         st.caption("Your active model is unchanged.")
@@ -130,7 +146,11 @@ def _upload_tab() -> None:
         stats = spec.stats()
         st.success(f"{outcome.message} {stats['variables']:,} variables · {stats['constraints']:,} constraints · "
                    f"{stats['nonzeros']:,} non-zeros ({spec.problem_class()}).", icon=":material/check_circle:")
-        if stats["constraints"] <= 30 and stats["variables"] <= 40:
+        if indexed.get("latex"):
+            show_indexed(indexed)
+            for note in outcome.parse.notes:
+                st.caption(f"Note: {note}")
+        elif stats["constraints"] <= 30 and stats["variables"] <= 40:
             show_model(spec)
         row = st.container(horizontal=True)
         row.button("Solve in Chat", key=f"upc_{key}", type="primary", icon=":material/play_arrow:", on_click=_upload_model_to_chat, args=(key,))

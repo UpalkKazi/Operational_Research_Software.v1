@@ -10,6 +10,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional
 
+from src.services import usage
+
 _EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="orstudio-job")
 _JOBS: Dict[str, "Job"] = {}
 _LOCK = threading.Lock()
@@ -29,6 +31,7 @@ class Job:
     future: Optional[Future] = None
     result: Any = None
     error: Optional[str] = None
+    usage: Dict[str, int] = field(default_factory=usage.empty)
 
     @property
     def done(self) -> bool:
@@ -61,7 +64,8 @@ def submit(kind: str, label: str, fn: Callable[["Job"], Any], cancellable: bool 
         job.started = time.time()
         job.set_progress("Running")
         try:
-            job.result = fn(job)
+            with usage.meter(job.usage):
+                job.result = fn(job)
             return job.result
         except Exception as exc:
             job.error = f"{type(exc).__name__}: {exc}"

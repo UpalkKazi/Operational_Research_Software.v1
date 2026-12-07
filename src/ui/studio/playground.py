@@ -16,7 +16,7 @@ from src.services.model_entry import ParseOutcome, parse_structured, source_hash
 from src.solvers.backends import SOLVERS
 from src.ui.studio import live_editor, state, styles
 from src.ui.studio.header import solver_format, solver_options
-from src.ui.studio.mathview import show_model
+from src.ui.studio.mathview import show_indexed, show_model
 from src.ui.studio.results import render_run, status_kind
 from src.ui.studio.styles import chip
 
@@ -179,7 +179,8 @@ def _template_action(key: str, action: str, confirmed: bool = False) -> None:
     w.activate(model_id)
     state.bump_epoch(model_id)
     if action == "solve":
-        w.submit_run(model_id, state.pref("solver"), float(state.pref("time_limit")), origin="easy_start")
+        w.submit_run(model_id, state.pref("solver"), state.time_limit_for(w.models[model_id].working), origin="easy_start",
+                     **state.solve_options())
     else:
         state.go("playground", "Live Editor")
 
@@ -245,7 +246,7 @@ def _alg_parse(text: str, fmt: str) -> Dict[str, Any]:
     if key not in cache:
         if len(cache) > 32:
             cache.clear()
-        if resolved in ("orlearn", "ampl"):
+        if resolved in ("orlearn", "ampl", "orlib"):
             cache[key] = {"fmt": resolved, "outcome": parse_structured(text, resolved), "hash": key}
         else:
             cache[key] = {"fmt": resolved, "outcome": None, "hash": key, "detection": detection}
@@ -296,13 +297,15 @@ def _algebraic_action(expected_hash: str, action: str, confirmed: bool = False) 
             source["orlearn_plan"] = outcome.orlearn["plan"]
         if outcome.ampl:
             source["ampl"] = outcome.ampl
-        name = title_from_text(text, "OR-Learn model" if parsed["fmt"] == "orlearn" else "AMPL model")
+        name = title_from_text(text, outcome.spec.name if parsed["fmt"] == "orlib" else
+                               "OR-Learn model" if parsed["fmt"] == "orlearn" else "AMPL model")
         record = w.add_model(outcome.spec, name, source)
         models[expected_hash] = record.id
     w.activate(record.id)
     state.bump_epoch(record.id)
     if action == "solve":
-        w.submit_run(record.id, state.pref("solver"), float(state.pref("time_limit")), origin="algebraic", revision_id="r0")
+        w.submit_run(record.id, state.pref("solver"), state.time_limit_for(record.baseline), origin="algebraic", revision_id="r0",
+                     **state.solve_options())
     else:
         state.go("playground", "Live Editor")
 
@@ -358,8 +361,13 @@ def _render_alg_preview(text: str, parsed: Dict[str, Any]) -> None:
         st.markdown(html.escape(outcome.message or ""))
     else:
         stats = outcome.spec.stats()
-        st.markdown(f"{chip('optimal', 'Valid ' + label)} &nbsp;<span class='ors-kv'>{stats['variables']} variables · "
-                    f"{stats['constraints']} constraints · {outcome.spec.problem_class()}</span>", unsafe_allow_html=True)
+        st.markdown(f"{chip('optimal', 'Valid ' + label)} &nbsp;<span class='ors-kv'>{stats['variables']:,} variables · "
+                    f"{stats['constraints']:,} constraints · {outcome.spec.problem_class()}</span>", unsafe_allow_html=True)
+        indexed = outcome.ampl or {}
+        if indexed.get("latex"):
+            show_indexed(indexed)
+            st.caption(f"{stats['binary']:,} binary · {stats['integer']:,} integer · {stats['continuous']:,} continuous "
+                       f"variables · {stats['nonzeros']:,} nonzeros. Expanded, the first rows read:")
         show_model(outcome.spec, max_rows=30)
     if outcome.orlearn:
         info = outcome.orlearn
@@ -374,7 +382,10 @@ def _render_alg_preview(text: str, parsed: Dict[str, Any]) -> None:
         if info.get("sets") or info.get("params") or info.get("indexed"):
             with st.expander("Sets, parameters and indexed variables", icon=":material/grid_on:"):
                 for name, members in (info.get("sets") or {}).items():
-                    st.markdown(f"**set {name}** = {{{', '.join(map(str, members))}}}")
+                    if len(members) > 12 and members == list(range(members[0], members[0] + len(members))):
+                        st.markdown(f"**set {name}** = {{{members[0]}, …, {members[-1]}}} ({len(members):,} members)")
+                    else:
+                        st.markdown(f"**set {name}** = {{{', '.join(map(str, members))}}}")
                 for name, frame, scalar in _param_frames(info.get("params") or {}, info.get("sets") or {}):
                     if frame is None:
                         st.markdown(f"**param {name}** = {fmt_num(scalar)}")
@@ -400,7 +411,7 @@ def render_algebraic() -> None:
     left, right = st.columns([1, 1], gap="medium")
     with left:
         with st.container(horizontal=True, vertical_alignment="center", gap="small"):
-            state.bound(st.selectbox, "alg_fmt", "alg_fmt", label="Format", options=["auto", "orlearn", "ampl"],
+            state.bound(st.selectbox, "alg_fmt", "alg_fmt", label="Format", options=["auto", "orlearn", "ampl", "orlib"],
                         format_func=lambda k: FORMAT_LABELS[k], label_visibility="collapsed", width=170)
             with st.popover("Load Example", icon=":material/library_books:"):
                 for e in catalog.ALGEBRAIC_EXAMPLES:
@@ -493,6 +504,14 @@ def render_matrix_form() -> None:
     from src.ui.algebraic_tab import render_algebraic_form
 
     spec = record.working
+    indexed = record.source.get("ampl") or {}
+    if indexed.get("latex"):
+        st.markdown("**Indexed form** (as read from the file)")
+        show_indexed(indexed)
+        if record.is_edited:
+            st.caption("The model has been edited since it was loaded; the matrices below show the edited model.")
+    if spec.stats()["nonzeros"] > 100_000:
+        st.caption("Large model: building the matrices and conversions takes about half a minute the first time.")
     render_algebraic_form(lambda: build_pulp_model(spec), token=spec.fingerprint(),
                           variable_order=[v.name for v in spec.variables])
 

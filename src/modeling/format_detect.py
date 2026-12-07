@@ -11,12 +11,14 @@ FORMAT_LABELS = {
     "natural": "Natural Language",
     "orlearn": "OR-Learn",
     "ampl": "AMPL-style",
+    "orlib": "OR-Library data",
+    "question": "Question about this problem",
 }
 
 
 @dataclass
 class Detection:
-    format: str  # "orlearn" | "ampl" | "natural" | "ambiguous" | "empty"
+    format: str  # "orlearn" | "ampl" | "orlib" | "natural" | "ambiguous" | "empty"
     reasons: List[str] = field(default_factory=list)
     candidates: List[str] = field(default_factory=list)
 
@@ -44,6 +46,10 @@ def detect_format(text: str) -> Detection:
     stripped = (text or "").strip()
     if not stripped:
         return Detection("empty")
+    from src.ingestion.orlib_reader import looks_like_cap
+
+    if looks_like_cap(stripped):
+        return Detection("orlib", ["OR-Library capacitated warehouse data (m n, warehouses, customers)"])
     orl_strong = [label for rx, label in _ORL_STRONG if rx.search(stripped)]
     orl_weak = [label for rx, label in _ORL_WEAK if rx.search(stripped)]
     ampl = [label for rx, label in _AMPL_STRONG if rx.search(stripped)]

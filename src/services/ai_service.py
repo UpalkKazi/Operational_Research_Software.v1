@@ -7,6 +7,7 @@ background job and reports provider availability truthfully.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Dict, Optional
 
 _PLACEHOLDERS = ("your_", "sk-xxx", "changeme", "<", "placeholder")
@@ -17,6 +18,25 @@ def _real_key(value: Optional[str]) -> bool:
         return False
     lowered = value.strip().lower()
     return not any(lowered.startswith(p) for p in _PLACEHOLDERS)
+
+
+MAX_DESCRIPTION_CHARS = 20_000
+_NUMBER = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?[.,;]?$")
+
+
+def not_a_description(text: str) -> str:
+    """Why *text* should not be sent to the AI as a problem description ('' when it is fine)."""
+    tokens = text.split()
+    numeric = sum(1 for t in tokens if _NUMBER.match(t))
+    if len(tokens) >= 200 and numeric / len(tokens) > 0.8:
+        return (f"This is mostly numbers ({numeric:,} of {len(tokens):,} words), so it reads as a data file, not a "
+                "description, and was not sent to the AI. An AI model cannot build a model from a large table of "
+                "numbers reliably. Upload the file under Load Problem → Upload (OR-Library capacitated warehouse files "
+                "such as capc.txt are read directly, no AI), or write the model in AMPL-style syntax with a data section.")
+    if len(text) > MAX_DESCRIPTION_CHARS:
+        return (f"The text is {len(text):,} characters; descriptions over {MAX_DESCRIPTION_CHARS:,} characters are not "
+                "sent to the AI. Shorten the description, or put the data in a file and the model in AMPL-style syntax.")
+    return ""
 
 
 def provider_status() -> Dict[str, Any]:
@@ -39,7 +59,8 @@ def provider_status() -> Dict[str, Any]:
     return {"configured": configured, "provider": chosen, "model": model, "reason": reason}
 
 
-def run_natural_language(job, text: str, solver: str, time_limit: Optional[float]) -> Dict[str, Any]:
+def run_natural_language(job, text: str, solver: str, time_limit: Optional[float],
+                         options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Executed inside a background job. Raises with a step label on failure."""
     from src.agents.problem_classifier import ProblemClassifier
     from src.modeling.model_generator import ModelGenerator
@@ -54,7 +75,11 @@ def run_natural_language(job, text: str, solver: str, time_limit: Optional[float
         raise RuntimeError(f"Classification failed: {exc}") from exc
     steps.append({"step": "Classify", "detail": f"{problem_data.get('problem_type', '?')} ({problem_data.get('confidence', 0):.0%} confidence)"})
     if problem_data.get("confidence", 0) < 0.15:
-        raise RuntimeError("The provider could not identify an optimization problem in this description.")
+        raise RuntimeError(
+            "The provider could not identify an optimization problem in this message. To ask about the model already "
+            "loaded, phrase it as a question (e.g. \"Which constraints are binding?\") or pick the format "
+            "\"Question about this problem\"; otherwise describe the whole problem."
+        )
 
     job.set_progress("Step 2 of 4 · Building the model")
     try:
@@ -67,7 +92,7 @@ def run_natural_language(job, text: str, solver: str, time_limit: Optional[float
     steps.append({"step": "Generate", "detail": f"{len(spec.variables)} variables, {len(spec.constraints)} constraints"})
 
     job.set_progress("Step 3 of 4 · Solving")
-    result = solve_spec(spec, solver, time_limit, cancel=job.cancel_event, handle=job.handle)
+    result = solve_spec(spec, solver, time_limit, cancel=job.cancel_event, handle=job.handle, **(options or {}))
     steps.append({"step": "Solve", "detail": result["status"]})
 
     job.set_progress("Step 4 of 4 · Explaining the result")

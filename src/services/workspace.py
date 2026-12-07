@@ -80,6 +80,7 @@ class Run:
     cache_hit: bool = False
     library_check: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
+    options: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def pending(self) -> bool:
@@ -113,6 +114,8 @@ class Workspace:
         self.sweeps: Dict[str, Sweep] = {}
         self.messages: List[Dict[str, Any]] = []
         self.active_model_id: Optional[str] = None
+        self.chat_id = _id("chat")
+        self.created = time.time()
 
     # ------------------------------------------------------------------
     #  Models
@@ -365,7 +368,8 @@ class Workspace:
         return None
 
     def submit_run(self, model_id: str, solver: str, time_limit: Optional[float], origin: str,
-                   revision_id: Optional[str] = None, use_cache: bool = True) -> Run:
+                   revision_id: Optional[str] = None, use_cache: bool = True,
+                   gap_tol: float = 0.0, stall_seconds: Optional[float] = None) -> Run:
         record = self.models[model_id]
         if revision_id is None:
             revision_id = self.freeze(model_id)
@@ -381,7 +385,8 @@ class Workspace:
         plan = source.get("orlearn_plan") if revision_id == "r0" else None
 
         run = Run(id=_id("run"), model_id=model_id, revision_id=revision_id, origin=origin,
-                  requested_solver=solver, time_limit=time_limit, job_id=None)
+                  requested_solver=solver, time_limit=time_limit, job_id=None,
+                  options={"gap_tol": gap_tol, "stall_seconds": stall_seconds})
 
         if miplib_name and use_cache:
             from src.services import miplib_service
@@ -399,8 +404,10 @@ class Workspace:
         def work(job: jobs.Job) -> Dict[str, Any]:
             label = SOLVERS.get(solver, {}).get("label", solver)
             job.set_progress(f"Solving with {label}")
+            job.handle["report"] = lambda p: job.set_progress(f"Solving with {label}", None, _progress_text(p))
             result = solve_spec(spec, solver, time_limit, cancel=job.cancel_event, handle=job.handle,
-                                mps_path=mps_path if (solver == "cvxpy_scip" or _auto_is_scip(spec, solver)) else None)
+                                mps_path=mps_path if (solver == "cvxpy_scip" or _auto_is_scip(spec, solver, time_limit)) else None,
+                                gap_tol=gap_tol, stall_seconds=stall_seconds)
             if plan is not None:
                 job.set_progress("Cross-checking with OR-Learn")
                 try:
@@ -418,7 +425,7 @@ class Workspace:
                     pass
             return result
 
-        cancellable = solver == "cvxpy_scip" or _auto_is_scip(spec, solver)
+        cancellable = solver == "cvxpy_scip" or _auto_is_scip(spec, solver, time_limit)
         job = jobs.submit("solve", f"{record.name} · {record.revision_label(revision_id)}", work, cancellable=cancellable)
         run.job_id = job.id
         run.status = "running"
@@ -542,7 +549,7 @@ class Workspace:
                     break
                 job.set_progress(f"Point {index + 1} of {len(values)}", index / len(values), f"RHS = {value:g}")
                 derived = replace(spec, constraints=[replace(c, rhs=float(value)) if c.uid == uid else c for c in spec.constraints])
-                result = solve_spec(derived, solver, time_limit)
+                result = solve_spec(derived, solver, time_limit, cancel=job.cancel_event, handle=job.handle)
                 points.append({
                     "rhs": float(value), "status": result["status"], "kind": result["kind"],
                     "objective": result["objective"], "solver": result.get("backend", ""),
@@ -569,13 +576,54 @@ class Workspace:
         return next((m for m in self.messages if m["id"] == message_id), None)
 
 
-def _auto_is_scip(spec: ModelSpec, solver: str) -> bool:
+def _auto_is_scip(spec: ModelSpec, solver: str, time_limit: Optional[float] = 60) -> bool:
     if solver != "auto":
         return False
     from src.solvers.backends import resolve
 
-    resolved, _ = resolve(spec, "auto")
+    resolved, _ = resolve(spec, "auto", until_optimal=not time_limit)
     return resolved == "cvxpy_scip"
+
+
+def _progress_text(p: Dict[str, Any]) -> str:
+    from src.services.qa import num
+
+    parts = []
+    if p.get("best") is not None:
+        parts.append(f"best plan {num(p['best'])}")
+    if p.get("bound") is not None:
+        parts.append(f"proven bound {num(p['bound'])}")
+    if p.get("gap") is not None:
+        parts.append(f"gap {p['gap']:.2%}")
+    parts.append(f"{p.get('nodes', 0):,} nodes")
+    text = " · ".join(parts)
+    hint = _outlook(p)
+    return f"{text}\n{hint}" if hint else text
+
+
+def _outlook(p: Dict[str, Any]) -> str:
+    eta, idle, stall = p.get("eta"), p.get("idle") or 0.0, p.get("stall")
+    if p.get("best") is None:
+        return ""
+    if stall and idle >= 30:
+        return f"No progress for {_duration(idle)}; stops automatically at {_duration(stall)} and keeps the best plan."
+    if eta is None:
+        return "Estimating time left…"
+    if eta == 0:
+        return "Gap tolerance reached; finishing up."
+    if eta == float("inf") and p.get("gap") is None:
+        return "The proven bound is still far from the best plan, so no time estimate yet. Cancel solve keeps the best plan."
+    if eta == float("inf"):
+        return "The gap is barely closing, so this could take hours. Cancel solve keeps the best plan."
+    return f"Rough estimate: about {_duration(eta)} left at the current rate."
+
+
+def _duration(seconds: float) -> str:
+    if seconds < 90:
+        return f"{seconds:.0f} s"
+    if seconds < 5400:
+        return f"{seconds / 60:.0f} min"
+    return f"{seconds / 3600:.1f} h"
 
 
 def _same_names(a: ModelSpec, b: ModelSpec) -> bool:

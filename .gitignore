@@ -46,6 +46,7 @@ desktop.ini
 # Project specific
 data/miplib/
 data/miplib_cache.db
+data/history/
 or_history.db
 terminals/
 agent-transcripts/
