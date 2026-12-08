@@ -71,13 +71,24 @@ section[data-testid="stSidebar"] .stButton button p {{ overflow:hidden; text-ove
 .ors-hist-meta .tok {{ color: #9A5B00; }}
 .stApp:has(section[data-testid="stSidebar"]) div.st-key-composer_dock {{
   left: calc(50% + 150px) !important; width: min(880px, calc(100vw - 324px)) !important; }}
-section[data-testid="stSidebar"]:has(.st-key-hist_rail) {{ width: 64px !important; min-width: 64px !important; max-width: 64px !important; }}
-section[data-testid="stSidebar"]:has(.st-key-hist_rail) [data-testid="stSidebarUserContent"] {{ padding: 14px 8px !important; }}
+/* Chat list: the rail alone when closed; until the user chooses (hist_auto_full),
+   the full list on wide screens and the rail on phones. */
+section[data-testid="stSidebar"]:has(.st-key-hist_rail):not(:has(.st-key-hist_auto_full)) {{ width: 64px !important; min-width: 64px !important; max-width: 64px !important; }}
+section[data-testid="stSidebar"]:has(.st-key-hist_rail):not(:has(.st-key-hist_auto_full)) [data-testid="stSidebarUserContent"] {{ padding: 14px 8px !important; }}
 section[data-testid="stSidebar"] .st-key-hist_rail .stButton button {{ justify-content: center; padding: 8px; }}
 section[data-testid="stSidebar"] .st-key-hist_rail .stButton button:hover {{ background: #DDE4EE; }}
-.stApp:has(.st-key-hist_rail) div.st-key-composer_dock {{
+section[data-testid="stSidebar"]:has(.st-key-hist_auto_full) .st-key-hist_rail {{ display: none !important; }}
+.stApp:has(.st-key-hist_rail):not(:has(.st-key-hist_auto_full)) div.st-key-composer_dock {{
   left: calc(50% + 32px) !important; width: min(880px, calc(100vw - 88px)) !important; }}
-@media (max-width: 767px) {{ .stApp:has(.st-key-hist_rail) [data-testid="stMainBlockContainer"] {{ padding-left: 76px !important; }} }}
+@media (max-width: 767px) {{
+  section[data-testid="stSidebar"]:has(.st-key-hist_auto_full) {{ width: 64px !important; min-width: 64px !important; max-width: 64px !important; }}
+  section[data-testid="stSidebar"]:has(.st-key-hist_auto_full) [data-testid="stSidebarUserContent"] {{ padding: 14px 8px !important; }}
+  section[data-testid="stSidebar"] .st-key-hist_auto_full {{ display: none !important; }}
+  section[data-testid="stSidebar"]:has(.st-key-hist_auto_full) .st-key-hist_rail {{ display: flex !important; }}
+  .stApp:has(.st-key-hist_rail) div.st-key-composer_dock {{
+    left: calc(50% + 32px) !important; width: min(880px, calc(100vw - 88px)) !important; }}
+  .stApp:has(.st-key-hist_rail) [data-testid="stMainBlockContainer"] {{ padding-left: 76px !important; }}
+}}
 .block-container, [data-testid="stMainBlockContainer"] {{ max-width: {width} !important; padding: 0 20px 96px !important; }}
 @media (max-width: 640px) {{ .block-container, [data-testid="stMainBlockContainer"] {{ padding: 0 12px 96px !important; }} }}
 /* ChatGPT-style dock: composer stays on screen; the thread scrolls under it. */
@@ -129,10 +140,14 @@ h3 {{ font-size: 1.08rem !important; font-weight: 650 !important; color: var(--o
   border-bottom: 1px solid var(--ors-line); min-height: 60px; padding: 8px 0 !important; margin: 0 -20px 16px !important;
   padding-left: 20px !important; padding-right: 20px !important; align-items: center !important;
 }}
+.st-key-ors_topbar > div:has(.ors-model) {{ flex: 1000 1 0 !important; min-width: 0 !important; width: auto !important;
+  overflow: hidden; container-type: inline-size; }}
+@container (max-width: 130px) {{ .ors-model {{ display: none !important; }} }}
 .ors-brand {{ display:flex; align-items:center; gap:8px; font-weight:750; font-size:1.08rem; color:var(--ors-text); white-space:nowrap; }}
 .ors-brand .mark {{ width:28px; height:28px; border-radius:8px; background: var(--ors-blue); color:#fff; display:inline-flex; align-items:center; justify-content:center; font-size:15px; font-weight:800; }}
-.ors-model {{ display:flex; align-items:center; gap:6px; color: var(--ors-muted); font-size: 0.9rem; max-width: 280px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
-.ors-model b {{ color: var(--ors-text); font-weight:600; overflow:hidden; text-overflow:ellipsis; }}
+.ors-model {{ display:flex; align-items:center; gap:6px; color: var(--ors-muted); font-size: 0.9rem; max-width: 280px; min-width: 0; white-space:nowrap; overflow:hidden; }}
+.ors-model b {{ color: var(--ors-text); font-weight:600; overflow:hidden; text-overflow:ellipsis; min-width: 4em; }}
+.ors-model > span {{ flex-shrink: 0; }}
 @media (max-width: 760px) {{ .ors-model {{ display:none; }} .ors-brand .word {{ display:none; }} }}
 
 /* Cards and chips */

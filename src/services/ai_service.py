@@ -40,6 +40,8 @@ def not_a_description(text: str) -> str:
 
 
 def provider_status() -> Dict[str, Any]:
+    if os.getenv("ORSTUDIO_OFFLINE", "").strip() in ("1", "true", "yes"):
+        return {"configured": False, "provider": "", "model": "", "reason": "AI is turned off (ORSTUDIO_OFFLINE=1)."}
     provider = (os.getenv("AI_PROVIDER") or "").strip().lower()
     keys = {
         "anthropic": _real_key(os.getenv("ANTHROPIC_API_KEY")),

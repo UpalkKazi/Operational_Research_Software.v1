@@ -79,12 +79,8 @@ def delete_chat(chat_id: str) -> None:
     state.flash("Chat deleted.", "success")
 
 
-def toggle() -> None:
-    st.session_state["history_open"] = not is_open()
-
-
-def is_open() -> bool:
-    return st.session_state.get("history_open", True)
+def set_open(value: bool) -> None:
+    st.session_state["history_open"] = value
 
 
 # ---------------------------------------------------------------------------
@@ -141,51 +137,63 @@ def _details(meta: Dict[str, Any]) -> None:
 
 def _rail() -> None:
     with st.sidebar, st.container(key="hist_rail", gap="small", horizontal_alignment="center"):
-        st.button("", key="hist_open_btn", icon=":material/left_panel_open:", on_click=toggle,
+        st.button("", key="hist_open_btn", icon=":material/left_panel_open:", on_click=set_open, args=(True,),
                   help="Show chat history", type="tertiary")
         st.button("", key="hist_rail_new", icon=":material/edit_square:", on_click=new_chat,
                   help="New chat", type="tertiary")
-        st.button("", key="hist_rail_list", icon=":material/history:", on_click=toggle,
+        st.button("", key="hist_rail_list", icon=":material/history:", on_click=set_open, args=(True,),
                   help=f"Chat history ({len(history.list_chats())} saved)", type="tertiary")
 
 
 def render() -> None:
-    if not is_open():
+    chosen = st.session_state.get("history_open")
+    if chosen is False:
         _rail()
         return
+    if chosen is None:
+        # The server can't see the screen width: render both and let CSS show the
+        # rail on phones and the full list on wider screens until the user picks.
+        _rail()
+        with st.sidebar, st.container(key="hist_auto_full"):
+            _panel()
+        return
+    with st.sidebar:
+        _panel()
+
+
+def _panel() -> None:
     w = state.ws()
     chats = history.list_chats()
-    with st.sidebar:
-        with st.container(horizontal=True, vertical_alignment="center", key="hist_head"):
-            st.markdown("**Chats**")
-            st.space("stretch")
-            st.button("", key="hist_close", icon=":material/left_panel_close:", on_click=toggle, help="Hide chat history",
-                      type="tertiary")
-        st.button("New chat", key="hist_new", icon=":material/edit_square:", on_click=new_chat, width="stretch")
-        if st.session_state.get("_hist_error"):
-            st.caption(st.session_state["_hist_error"])
-        if not chats:
-            st.caption("Solved problems and questions are saved here automatically, with the AI tokens they used "
-                       "(0 when solved without AI) and the space they take.")
-            return
-        total_tokens = sum((c.get("tokens") or {}).get("total_tokens", 0) for c in chats)
-        total_disk = sum(c.get("disk_bytes") or 0 for c in chats)
-        st.caption(f"{len(chats)} chat{'s' if len(chats) != 1 else ''} · {total_tokens:,} tokens · "
-                   f"{history.human_bytes(total_disk)} on disk")
-        last_group = None
-        for meta in chats:
-            group = _day_label(meta.get("updated", 0))
-            if group != last_group:
-                st.html(f'<div class="ors-hist-group">{html.escape(group)}</div>')
-                last_group = group
-            active = meta["id"] == w.chat_id
-            tokens = (meta.get("tokens") or {}).get("total_tokens", 0)
-            with st.container(key=f"hist_item_{meta['id']}", horizontal=True, vertical_alignment="center", gap="small"):
-                with st.container(gap=None):
-                    st.button(meta["title"], key=f"hist_open_{meta['id']}", on_click=open_chat, args=(meta["id"],),
-                              type="primary" if active else "tertiary", width="stretch")
-                    st.html(f'<div class="ors-hist-meta">{_when(meta["updated"])} · '
-                            f'<span class="{"tok-zero" if not tokens else "tok"}">{tokens:,} tokens</span> · '
-                            f'{history.human_bytes(meta.get("disk_bytes"))}</div>')
-                with st.popover("", icon=":material/more_horiz:", help="Details"):
-                    _details(meta)
+    with st.container(horizontal=True, vertical_alignment="center", key="hist_head"):
+        st.markdown("**Chats**")
+        st.space("stretch")
+        st.button("", key="hist_close", icon=":material/left_panel_close:", on_click=set_open, args=(False,),
+                  help="Hide chat history", type="tertiary")
+    st.button("New chat", key="hist_new", icon=":material/edit_square:", on_click=new_chat, width="stretch")
+    if st.session_state.get("_hist_error"):
+        st.caption(st.session_state["_hist_error"])
+    if not chats:
+        st.caption("Solved problems and questions are saved here automatically, with the AI tokens they used "
+                   "(0 when solved without AI) and the space they take.")
+        return
+    total_tokens = sum((c.get("tokens") or {}).get("total_tokens", 0) for c in chats)
+    total_disk = sum(c.get("disk_bytes") or 0 for c in chats)
+    st.caption(f"{len(chats)} chat{'s' if len(chats) != 1 else ''} · {total_tokens:,} tokens · "
+               f"{history.human_bytes(total_disk)} on disk")
+    last_group = None
+    for meta in chats:
+        group = _day_label(meta.get("updated", 0))
+        if group != last_group:
+            st.html(f'<div class="ors-hist-group">{html.escape(group)}</div>')
+            last_group = group
+        active = meta["id"] == w.chat_id
+        tokens = (meta.get("tokens") or {}).get("total_tokens", 0)
+        with st.container(key=f"hist_item_{meta['id']}", horizontal=True, vertical_alignment="center", gap="small"):
+            with st.container(gap=None):
+                st.button(meta["title"], key=f"hist_open_{meta['id']}", on_click=open_chat, args=(meta["id"],),
+                          type="primary" if active else "tertiary", width="stretch")
+                st.html(f'<div class="ors-hist-meta">{_when(meta["updated"])} · '
+                        f'<span class="{"tok-zero" if not tokens else "tok"}">{tokens:,} tokens</span> · '
+                        f'{history.human_bytes(meta.get("disk_bytes"))}</div>')
+            with st.popover("", icon=":material/more_horiz:", help="Details"):
+                _details(meta)

@@ -89,3 +89,4 @@ htmlcov/
 
 # Assets that might contain sensitive info
 assets/
+artifacts/
